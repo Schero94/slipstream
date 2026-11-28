@@ -111,15 +111,68 @@ with a regression test (details: `bench/RESULTS.md`, "v0.6 security review fixes
 
 ## Validation
 
-VALIDATION_PLACEHOLDER
+What we checked on the files you download, and what we did **not** check.
+
+> **Still experimental, still untested between two real Macs.** Every check below ran on one Mac.
+> Not tested yet: the macOS Local Network permission prompt with the shipped app, real Wi-Fi
+> (mesh routers, access-point isolation), real sleep and wake (Wake-on-LAN, Sleep Proxy), Wi-Fi ↔
+> Ethernet or VPN switches, two MacBooks on one big Mac, and a full Kilo Code / OpenCode session over
+> the network. See "Experimental: what is not tested yet" above.
+
+- **Engine: unchanged from 0.5.3, and the same files ship.** No engine change since 0.5.3. llama-server
+  (built 10:57:24) and pgrn-convert (04:21:17) are newer than every source file they are built from
+  (newest 10:00:44), a dry-run build finds nothing to rebuild, and a fresh `apply.sh` reproduces the
+  engine source exactly. The checksums are the same as in 0.5.3 and 0.5.2. 14/14 peregrine tests pass
+  on this build, and both programs only use macOS system libraries.
+- **Tests:** 340/340 Rust workspace tests, 119/119 app (Tauri) tests (+1 skipped by design), 44/44 Python
+  tests, 9/9 UI contracts, 14/14 engine (peregrine) tests, headless asset check PASS.
+- **DMG:** checksum valid. The mounted app passes `codesign --verify --deep --strict` (ad-hoc
+  signature, not notarized) and reports 0.6.0. It contains 476 resource files (the same list as
+  0.5.3), all 16 runtime components, no Python bytecode cache and no Ollama files. All five programs
+  inside are arm64 (Apple Silicon), and llama-server only uses macOS system libraries.
+- **Network permission text is in the app:** its Info.plist has the Local Network explanation
+  (`NSLocalNetworkUsageDescription`) and the Bonjour service `_slipstream._udp`, and the German
+  translation of the explanation ships in `de.lproj/InfoPlist.strings`. We did not trigger the
+  permission prompt itself (that needs the sharing switch in the app, which we left off).
+- **The app's built-in page has the new features:** we unpacked the page files embedded in the
+  shipped app. The script is identical to `app/dist/app.js`; the page has the same elements and
+  texts as `app/dist/index.html` (the build only reformats the HTML), including the **Your Macs** tab,
+  the **Experimental** badge (English and German) and the **share card**.
+- **The bundled engine still gives the same answers.** We started the llama-server from the mounted
+  DMG with the app's settings at a 4 GiB cache (no MTP, smarter cache on) and the short reference prompt:
+  - Qwen3.6-35B-A3B: 10.7 tokens/s, reference output (hash `38b5b06864f1`, same as 0.5.3 and earlier).
+  - Groot-19B-A3B: 14.6 tokens/s, same output as before (hash `3a83d0323170`). This single run was
+    slower than the 17.1 tokens/s in the 0.5.3 check with the identical engine file; it is one quick
+    run right after the Qwen run, not a benchmark (the speed tables come from the benchmark runs).
+  - 0 MB swap in both.
+- **"Your Macs" works with the shipped programs (on one Mac).** With `slipstream-node` from the
+  node archive and the llama-server from the DMG (Groot-19B-A3B, 4 GiB), two separate identities on
+  this Mac talking over loopback, no network announcement:
+  - pairing with the 6-digit code worked (35 ms); a wrong code was refused;
+  - one chat answer through the connection was **identical** to the answer straight from the model
+    (same text, same 78 tokens);
+  - without the key, or with a wrong key, the MacBook side answers 401 (refused); with the key, 200;
+  - saving the model's prompt files through the connection is refused (403);
+  - after **removing** the paired Mac on the big-Mac side, the connection was cut at once, the
+    other side noticed it, removed the pairing too and stopped;
+  - 0 MB swap; no process or port left over afterwards.
+- **App:** opens from the DMG and quits cleanly in 0.2 s; ports 8080/8081 stay free and no server
+  process is left running. We did not turn on sharing in the app.
+- **Zip:** unpacks to an app that is byte-identical to the one in the DMG, and its signature
+  checks out.
 
 ## Release artifacts
 
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `Slipstream_0.6.0_aarch64.dmg` | | |
-| `Slipstream_0.6.0_aarch64.zip` | | |
-| `slipstream-node_0.6.0_macos_aarch64.tar.gz` | | |
+| `Slipstream_0.6.0_aarch64.dmg` | 72,366,675 | `ac976b1ca34325d2869be1d11a0af6ff70c74fb8e7f33ab16cd37aa89c904092` |
+| `Slipstream_0.6.0_aarch64.zip` | 70,814,515 | `222e6c5754f9b77f55a973342cdedeb737a14959c07ec6b89da532aac2965128` |
+| `slipstream-node_0.6.0_macos_aarch64.tar.gz` | 7,221,486 | `41e72857c783a270c1c093bf3d8b1551bd0e47ccd0e4a3e9d0d5e8514815683f` |
+
+The node archive reports 0.6.0. It contains the arm64 binary (with the new `pair`, `share`, `use`,
+`discover` and `trust` commands), the launchd/systemd/Docker templates, the deploy README, the
+community mesh guide and now also `USE_YOUR_OTHER_MAC.md` — otherwise laid out like 0.5.3. The
+Docker image has not been rebuilt.
 
 The app is ad-hoc signed and **not notarized**. The first time you open it, right-click the app
 and choose Open, or run `xattr -dr com.apple.quarantine Slipstream.app`.

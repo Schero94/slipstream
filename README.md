@@ -14,7 +14,14 @@ It ships as a Mac app with the engine bundled inside. Download the `.dmg`, drag 
 
 > “…it's quite terrible to have everybody have a bunch of the world's limited supply of DRAM sitting in their own computer…” ([source](https://www.xda-developers.com/sam-altman-says-its-quite-terrible-that-people-have-ram-in-their-pcs-during-a-shortage/)) — and weeks later: “I want people to have a lot of RAM.” ([source](https://www.pcgamer.com/hardware/memory/i-want-to-be-clear-i-want-people-to-have-a-lot-of-ram-says-sam-altman-weeks-after-seeming-to-say-the-opposite/)) — Sam Altman. We picked the second one, without buying any: **[⬇ Download more RAM](https://github.com/Schero94/slipstream/releases/latest)**.
 
-**New in v0.5.3:** the app offers **Groot-19B-A3B**, a newer slimmed-down Qwen3.6 for coding
+**New in v0.6.0:** **Your Macs** (experimental) — your MacBook's editor can use the model on a bigger
+Mac in the same network, paired with a 6-digit code, encrypted, nothing goes to the internet. Tested
+on one Mac with two instances, not yet between two real Macs (network permission prompt, real Wi-Fi,
+sleep/wake). Also new: a share card in the Live tab that draws a picture of your own numbers (made on
+your Mac, nothing uploaded), and "Download more RAM" on the website. The engine is unchanged. Details
+in [`docs/RELEASE_0.6.0.md`](docs/RELEASE_0.6.0.md) and [`docs/USE_YOUR_OTHER_MAC.md`](docs/USE_YOUR_OTHER_MAC.md).
+
+**v0.5.3:** the app offers **Groot-19B-A3B**, a newer slimmed-down Qwen3.6 for coding
 agents — about 60 % faster on small caches (~17.6 tok/s at 4 GiB) and half the disk space.
 Details in [`docs/RELEASE_0.5.3.md`](docs/RELEASE_0.5.3.md).
 

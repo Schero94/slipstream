@@ -32,7 +32,7 @@
   "@type": "SoftwareApplication",
   "name": "Slipstream",
   "url": "https://schero94.github.io/slipstream/",
-  "softwareVersion": "0.5.3",
+  "softwareVersion": "0.6.0",
   "downloadUrl": "https://github.com/Schero94/slipstream/releases/latest",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS 11+ (Apple Silicon), Linux (headless node)",
@@ -241,7 +241,9 @@
 
 <section style="padding-top:44px;padding-bottom:44px">
   <div class="wrap rv" style="padding:24px;border:1px solid var(--line2);border-radius:16px;background:linear-gradient(135deg,rgba(57,192,255,.08),rgba(255,157,47,.05))">
-    <div class="eyebrow">New in v0.5.3</div>
+    <div class="eyebrow">New in v0.6.0</div>
+    <p class="muted" style="margin:10px 0 18px;max-width:72ch"><b>0.6.0:</b> <b>Your Macs</b> <span class="amber">(experimental)</span> — your MacBook's editor can use the model running on a bigger Mac in the same network, paired with a 6-digit code, encrypted, nothing goes to the internet. We tested it on one Mac with two instances, <b>not yet between two real Macs</b> (network permission prompt, real Wi-Fi, sleep/wake). Also new: a <b>share card</b> in the Live tab that draws a picture of your own numbers (made on your Mac, nothing uploaded), and a <b>Download more RAM</b> button on this page. On a single Mac the engine, models, speeds and answers are unchanged. <a href="https://github.com/Schero94/slipstream/blob/main/docs/RELEASE_0.6.0.md" target="_blank" rel="noopener" style="color:var(--cyan)">0.6.0 notes →</a></p>
+    <div class="eyebrow">Since v0.5.3</div>
     <p class="muted" style="margin:10px 0 18px;max-width:72ch"><b>0.5.3:</b> a new model in the app — <b>Groot-19B-A3B</b>, a slimmed-down Qwen3.6 for coding agents: about 60 % faster on small caches (~17.6 tok/s at 4 GiB, ~29 at 8 GiB) and half the disk space. <a href="https://github.com/Schero94/slipstream/blob/main/docs/RELEASE_0.5.3.md" target="_blank" rel="noopener" style="color:var(--cyan)">0.5.3 notes →</a></p>
     <div class="eyebrow">Since v0.5.2</div>
     <p class="muted" style="margin:10px 0 18px;max-width:72ch"><b>0.5.2:</b> the first long prompt is read about 5 seconds faster (136 s → 131 s for a 39k-token agent prompt), and Macs with a small expert cache write 2–3.5 % faster — with bit-for-bit identical answers. <a href="https://github.com/Schero94/slipstream/blob/main/docs/RELEASE_0.5.2.md" target="_blank" rel="noopener" style="color:var(--cyan)">0.5.2 notes →</a></p>
@@ -256,7 +258,7 @@
 
 <section id="your-macs" style="padding-top:12px;padding-bottom:28px">
   <div class="wrap rv" style="padding:24px;border:1px dashed rgba(255,157,47,.55);border-radius:16px;background:linear-gradient(135deg,rgba(255,157,47,.07),transparent)">
-    <div class="eyebrow">Coming in v0.6 · <span class="amber">experimental</span></div>
+    <div class="eyebrow">New in v0.6 · <span class="amber">experimental</span></div>
     <h2 style="font-size:clamp(22px,2.6vw,30px);margin-top:10px">Use the model on your other Mac.</h2>
     <p class="muted" style="margin:12px 0 0;max-width:72ch">Your MacBook's editor can use the model running on a bigger Mac in the same network (a Mac Studio or Mac mini). The editor keeps <span style="font-family:var(--mono);color:var(--cyan)">127.0.0.1:8080</span>; the answers come from the other Mac. On the big Mac you click "Share this Mac" and get a 6-digit code; on the MacBook you click "Find my Macs" and type it. Only Macs paired with the code can connect, traffic between them is encrypted, and nothing goes to the internet. The big Mac processes your prompts, so whoever administers it could see them.</p>
     <p class="muted" style="margin:10px 0 0;max-width:72ch">Tested with the real model and two instances on one Mac: identical answers and tool calls, live progress for a 39k-token agent prompt, the stop button reaches the big Mac within 0.1 s, a frozen big Mac is reported to the editor after ~9 s, and no measurable speed cost (first word +10 ms on average, 13.7 tok/s both ways).</p>

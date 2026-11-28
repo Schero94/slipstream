@@ -4922,3 +4922,55 @@ Tests: `cargo test --workspace` **340 passed, 0 failed** in two consecutive full
 `app/src-tauri` **119 passed** + 1 ignored (was 115). `node app/scripts/test_*.mjs` 9/9. `browser_click_walk.js` (Playwright MCP, mock,
 clean profile): 0 failures, 0 console errors (a first run during a parallel `cargo test` missed the waking→asleep timing once; rerun clean);
 Regenerate key and the battery opt-in clicked through the mock.
+
+## 0.6.0 release artifacts — bundle verification — 2026-11-28
+
+- 0.6.0 = the v0.6 "Your Macs" P2P feature (experimental), app changes (Your Macs tab, share card, Connect-editor key) and
+  docs; engine unchanged since 0.5.3 (`git diff 0c5607c HEAD -- engine patches apply.sh` empty). build-static llama-server
+  10:57:24 > newest engine source 10:00:44 (src/models/qwen35moe.cpp; only tests/test-peregrine-model.cpp is newer, 10:18:54,
+  not a server/convert source); llama-pgrn-convert 04:21:17; `make -n llama-server llama-pgrn-convert` rebuilds nothing;
+  engine_sync --verify PASS. Shipped sha256 = 0.5.3 = 0.5.2: llama-server 88f31072229a…, pgrn-convert ed0223ee7aeb…; otool -L
+  system frameworks + /usr/lib only. ctest -R peregrine 14/14 on this build.
+- Staging: MLX parts (omlx/, uv, libpgrn_host.dylib) from the v0.5.3 release zip (`gh release download v0.5.3`, sha
+  eef0d982b275… = the 0.5.3 table), tracked omlx-pgrn files identical to the zip, apply_omlx_overlays.sh, __pycache__ removed,
+  test_staged_resources_complete.py 4/4. `cargo tauri build` inside scripts/heavy.sh (log ../tauri_build_060.log).
+- DMG: hdiutil verify VALID; mounted codesign --deep --strict OK (adhoc,runtime); 0.6.0 (CFBundleShortVersionString and
+  CFBundleVersion); 476 resource files (same file list as the 0.5.3 app); 16/16 runtime components (executables +x);
+  0 __pycache__/.pyc; 0 Ollama files; 5 Mach-O all arm64. diff -r vs the 0.5.3 app: only Info.plist, peregrine-control,
+  CodeResources differ, plus the new Resources/{en,de}.lproj/InfoPlist.strings. Info.plist has NSLocalNetworkUsageDescription
+  and NSBonjourServices = ["_slipstream._udp"], CFBundleLocalizations en+de; de.lproj/InfoPlist.strings carries the German
+  NSLocalNetworkUsageDescription (plutil -lint OK).
+- Embedded frontend: the brotli assets tauri-codegen wrote (OUT_DIR peregrine-control-10332528…/tauri-codegen-assets/39cf5244….js
+  and 4f6e09bc….html) occur byte-for-byte in the mounted peregrine-control. The .js decompresses to exactly app/dist/app.js
+  (sha256 87bc4335bdb4…; drawShareCard, macs.experimental EN "Experimental"/DE "Experimentell", nav.cluster "Your Macs"/"Deine
+  Macs"). The .html is html5ever-reserialized (doctype case, void-tag slashes), so not byte-identical, but has the identical
+  set of id=/data-i18n= attributes as app/dist/index.html, incl. the Your Macs tab (navCluster), macsExpBadge and #shareCard.
+- Bundled-engine smoke from the mounted DMG (run_arm_server.sh, BIN=/Volumes/Slipstream/…/llama-server, SPEC_ARGS=" ",
+  CTX=40960, -b 40960 -ub 2048, --cache-ram 2048 -fa on --jinja --no-warmup --metrics, 4 GiB, PGRN_LAYER_MAJOR=1
+  PGRN_EVICT=decay, no MTP, prompt_code.txt, 160 tokens greedy, GGUF + PGRN from ~/Modelle): Qwen3.6-35B-A3B 10.72 tok/s,
+  out=38b5b06864f1, peak RSS 8.37 GB · Groot-19B-A3B 14.62 tok/s, out=3a83d0323170, peak RSS 7.60 GB · swap Δ 0 MB both.
+  Both hashes = 0.5.3. Groot was 14.6 vs 17.05 tok/s in the 0.5.3 smoke with the byte-identical binary: single rep 25 s after
+  the Qwen run, not an A/B — noted, not investigated (no speed claim depends on it).
+- P2P smoke with the shipped binaries (scratchpad script p2p_smoke.sh): slipstream-node 0.6.0 from the extracted node tarball,
+  llama-server from the mounted DMG on 127.0.0.1:18080 (Groot, 4 GiB, flags as above). Two data dirs (A = big-Mac role,
+  B = MacBook role), all QUIC on /ip4/127.0.0.1/udp/19003 (loopback → no mDNS announcement, 0 "announced" lines; share with
+  --no-announce, use with --no-discovery). `pair --show-code` on A, wrong code from a third identity → refused, `pair --peer
+  <dial addr> --code` on B → paired in 35 ms, both trust lists show the other (Slipstream 0.6.0, direction uses/shares).
+  `share --forward http://127.0.0.1:18080 --forward-pid <llama pid>` on A, `use --peer <addr> --http 127.0.0.1:18081` on B.
+  One chat completion (temperature 0, seed 1, 96 max tokens, thinking off) direct vs through the forwarder: message
+  identical (sha ad82971f6fd4, 78 tokens, finish stop, usage identical; ids/timestamps ignored). No token → 401, wrong token
+  → 401, token → 200 (/v1/models); POST /slots/0?action=save through the forwarder → 403. `trust revoke` on A: share
+  revoked_disconnect within 1 ms, B got unpaired_by_peer, removed A and exited ("removed this Mac from its paired Macs") →
+  next request connection refused; A's trust list empty. Swap Δ 0 MB; no llama-server/slipstream-node left, ports 18080/18081
+  and UDP 19003 free. (A first attempt started `share` before pairing — share refuses without a paired Mac — and its
+  standalone `pair --show-code` used the default 0.0.0.0:9003 listener, which announced `Slipstream-fab8._slipstream._udp`
+  for ~3 min until stopped; LocalHostName unchanged by this run, no mDNSResponder/configd conflict or rename in the log.)
+- App launch from DMG (open -n) + osascript quit: quit in 0.19 s, no listener on 8080/8081 while running or after, no
+  peregrine-control/llama-server left. Sharing toggle not touched (Local Network prompt not triggered).
+- Zip (ditto -c -k --sequesterRsrc --keepParent from the mounted app): unpacks byte-identical to the DMG app (diff -r),
+  codesign OK. Node tarball: slipstream-node 0.6.0 arm64 (system frameworks only, adhoc linker-signed), 0.5.3 layout +
+  USE_YOUR_OTHER_MAC.md (COMMUNITY_MESH_OPERATIONS.md is the current, v0.6-updated copy).
+- Tests: workspace 340/340, Tauri 119/119 + 1 ignored (qualification helper), Python 44/44 (+2 subtests), UI contracts 9/9,
+  ctest peregrine 14/14, headless assets PASS (ripgrep 15.1.0 on PATH).
+- Artifacts: Slipstream_0.6.0_aarch64.dmg 72,366,675 B sha256 ac976b1ca343… · zip 70,814,515 B 222e6c5754f9… ·
+  slipstream-node_0.6.0_macos_aarch64.tar.gz 7,221,486 B 41e72857c783….
