@@ -151,7 +151,7 @@ assert.match(mock, /\.useState also "waking" \| "asleep" \| "version_mismatch"/)
 
 // ---- start_server refused while using another Mac ----
 assert.match(rust, /fn start_server\([\s\S]*?if remote::using\(\) \{\s*return Err\(ui_err\(\s*"remote_active"/);
-assert.match(rust, /fn start_server_impl\(app: &tauri::AppHandle, cfg: ServerConfig, state: &AppState\)/);
+assert.match(rust, /fn start_server_impl\(app: &tauri::AppHandle, cfg: ServerConfig, state: &AppState, remote: bool\)/);
 assert.match(rust, /fn server_state\(\) -> String \{\s*if remote::using\(\) \{\s*return "remote"\.into\(\);/);
 assert.match(rust, /\|p\| !using && port_alive\(p\)/, "stop must never probe/kill the own forwarder");
 assert.match(rust, /let api_key = remote::api_key\(\)\.unwrap_or\(cfg\.api_key\)/, "editor patch writes the local token");

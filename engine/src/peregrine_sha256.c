@@ -131,7 +131,7 @@ int pgr_sha256_bytes(const void * data, size_t size, char out_hex[65]) {
 int pgr_sha256_file(const char * path, char out_hex[65]) {
     if (!path || !out_hex) return -1;
     int fd = open(path, O_RDONLY); if (fd < 0) return -1;
-    pgr_io_hint_sequential(fd);   /* one pass front to back, then discard */
+    pgr_io_nocache(fd, 1);        /* one pass front to back, never cached (even with PGRN_BUFFERED) */
     unsigned char * buffer = (unsigned char *)malloc(PGR_SHA256_FILE_BLOCK);
     if (!buffer) { close(fd); return -1; }
 #if defined(__APPLE__)
@@ -152,6 +152,9 @@ int pgr_sha256_file(const char * path, char out_hex[65]) {
         if (got == 0) break;
     }
     free(buffer);
+#if defined(__linux__)
+    (void) posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);   /* Linux has no F_NOCACHE: drop after */
+#endif
     close(fd);
 #if defined(__APPLE__)
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];

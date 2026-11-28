@@ -66,16 +66,23 @@ Never edit files while a build is compiling them (it produces mixed binaries).
   attention layer computes Q/attention only for the output rows, padded to ≥ 64 rows so the flash-attention
   kernel class matches the uncropped graph; bitwise identical at real shapes, −4.8 s at 39k).
   `PGRN_CROP_Q_MIN_ROWS=<n>` is a diagnostic override of the 64 (1 = the old unpadded crop, not bitwise).
-- `PGRN_BUFFERED=auto|1|0` — page cache for the PGRN (`src/peregrine_pagecache.c`). Unset/0/off = F_NOCACHE
-  (default engine behaviour). `1` = buffered expert reads from the start, `auto` = same but only if memory
-  pressure is normal at the first open; both with a runtime pressure fallback: a 1 s monitor sets F_NOCACHE on
-  every PGRN fd and drops the file's cached pages (mmap + msync(MS_INVALIDATE), unprivileged) on pressure warn,
-  any swap-out, compressor +1 GiB in 10 s (after a 30 s load grace) or +3 GiB since start; back to buffered after
-  30 s calm (backoff ×2 per flap, max ×8). Lossless (reads only). Tunables `PGRN_BUFFERED_FALLBACK=0` (no
-  fallback = the 2026-11-28 experiment arm), `_POLL_MS`, `_RESTORE_S`, `_COMPRESS_MB`, `_CREEP_MB`. State in
-  `/metrics` (`llamacpp:pgrn_buffered_active`, `pgrn_buffered_yields`); transitions logged once as
-  `[PGRN] page cache: …`. The app sends it from the setting "Use free memory to speed up the model"
-  (`page_cache_env` in main.rs). Cold-measure with `bench/fetchwall/pagecache/evict.py` (uses `fdrop`).
+- `PGRN_BUFFERED=auto|1|0` — page cache for the PGRN (`src/peregrine_pagecache.c`). Unset/""/0/off/false/no =
+  F_NOCACHE (default; **before 2026-11-28 any set value meant buffered**). `1` = buffered expert reads from the start,
+  `auto` = same but only if pressure is normal at the first open and the memory readings work (fail closed); both
+  with a runtime pressure fallback: a 1 s monitor (`_POLL_MS`, clamped ≥ 50) sets F_NOCACHE on every PGRN fd and drops
+  the file's cached pages (mmap + msync(MS_INVALIDATE) on dup()ed fds, outside the lock) on pressure warn, > 256
+  swap-outs in 10 s (or any with ≥ 0.25 GiB compressor growth), compressor +1 GiB in 10 s, or compressor ≥ 3 GiB above
+  its sliding baseline (lowest 30 s average in the last 5 min, re-set at every yield/restore and after the grace);
+  growth criteria start 30 s after `pgr_pc_load_done()` (end of llama_model_load; 120 s after the first open without
+  one). Back to buffered after 30 s calm (backoff ×2 per flap, max ×8). Lossless (reads only). The GGUF identity hash
+  and the mirror probe always read F_NOCACHE (own fds). Tunables `PGRN_BUFFERED_FALLBACK=0` (no fallback = the old
+  meaning of `1`), `_RESTORE_S`, `_COMPRESS_MB`, `_CREEP_MB`, `_GRACE_S`, `_SWAP_PAGES`. State in `/metrics`
+  (`llamacpp:pgrn_buffered_active`, `pgrn_buffered_yields`); transitions logged once as `[PGRN] page cache: …`. The
+  app sends it from "Use free memory to speed up the model" (`page_cache_env` / `page_cache_effective` in main.rs):
+  Auto = full-fit rule, On = whenever streamed and cache < PGRN (+ `PGRN_BUFFERED_FALLBACK=0` if the PGRN is on an
+  external disk), no saved value = Auto; an exported PGRN_BUFFERED wins for window starts (logged + UI note), a
+  paired Mac's StartModel is clamped to the host's setting. Cold-measure with `bench/fetchwall/pagecache/evict.py`
+  (uses `fdrop`).
 - `PGRN_STEER=<bonus>` — cache-steered routing (Cache-Prior arXiv 2412.00099 / CECAR
   2611.20119 / PSR 2610.34721): bonus on resident experts' *selection* probability,
   mask snapshotted at ubatch start (deterministic); mixing weights stay unbiased. Lossy.
@@ -140,3 +147,6 @@ the current state, understandable for a non-expert. A change is not done until t
   `git branch --show-current` before every commit (2026-11-26: 12 commits landed on local `main`).
 - A verification only counts for sources older than the binary: compare `stat` of the binary
   with the newest source change before trusting a test or benchmark (2026-11-26 stale binary).
+- Builds on the external drive can miss a source edited within the same second as the last object (2026-11-28:
+  a restored `peregrine_sha256.c` was not recompiled and a test failed against the stale binary). `touch` the
+  sources and rebuild before trusting a result right after a quick edit/revert.

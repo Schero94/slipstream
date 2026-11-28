@@ -74,19 +74,25 @@ static int pgrn_read_full(int fd, void * dst, size_t size, uint64_t offset) {
 
 /* Expert records are read at offsets that the previous read cannot predict, so the
  * hint is "random": no readahead, no retention. PGRN_BUFFERED opts back into the
- * page cache for drives (DRAM-less / non-NVMe externals) that run smoother that
- * way; peregrine_io.h honours it. */
+ * page cache (free RAM as a second expert cache, or DRAM-less externals) with a runtime
+ * pressure fallback; peregrine_pagecache.h owns that switch. */
 static void pgrn_set_cache_mode(int fd) {
     pgr_pc_track(fd);   /* F_NOCACHE, or buffered with the runtime pressure fallback */
 }
 
 /* Micro-benchmark a disk's cold-read speed: a few spread reads of the record size.
  * Returns bytes/sec (0 on failure). Used to split reads proportional to bandwidth. */
-static double pgrn_probe_speed(int fd, uint64_t file_size, size_t rec) {
-    if (fd < 0 || rec == 0 || file_size <= rec) return 0.0;
+static double pgrn_probe_speed(const char * path, uint64_t file_size, size_t rec) {
+    if (!path || rec == 0 || file_size <= rec) return 0.0;
+    /* own fd, always F_NOCACHE: on a buffered (PGRN_BUFFERED) fd the probe would time the
+     * page cache and leave its records in it. F_NOCACHE is per open file, so a dup() of the
+     * tracked fd would not do. */
+    const int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0.0;
+    pgr_io_nocache(fd, 0);
     enum { PROBES = 6 };
     unsigned char * buf = (unsigned char *)malloc(rec);
-    if (!buf) return 0.0;
+    if (!buf) { close(fd); return 0.0; }
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     size_t total = 0;
@@ -97,6 +103,7 @@ static double pgrn_probe_speed(int fd, uint64_t file_size, size_t rec) {
     }
     clock_gettime(CLOCK_MONOTONIC, &t1);
     free(buf);
+    close(fd);
     const double secs = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
     return (secs > 0.0 && total > 0) ? (double)total / secs : 0.0;
 }
@@ -106,7 +113,7 @@ static double pgrn_probe_speed(int fd, uint64_t file_size, size_t rec) {
  * which is throughput-optimal for two UNEQUAL disks (a slow mirror becomes additive,
  * never a bottleneck). PGRN_MIRROR_WEIGHT (percent to primary) overrides the probe.
  * Threshold is out of 1024. */
-static void pgrn_calibrate_stripe(pgrn_file * file, size_t rec) {
+static void pgrn_calibrate_stripe(pgrn_file * file, size_t rec, const char * path, const char * mirror_path) {
     file->stripe_threshold = 512;  /* default 50/50 */
     const char * w = getenv("PGRN_MIRROR_WEIGHT");
     if (w && w[0]) {
@@ -116,8 +123,8 @@ static void pgrn_calibrate_stripe(pgrn_file * file, size_t rec) {
         file->stripe_threshold = (uint32_t)(pct * 1024 / 100);
         return;
     }
-    const double sp = pgrn_probe_speed(file->fd, file->file_size, rec);
-    const double sm = pgrn_probe_speed(file->fd2, file->file_size, rec);
+    const double sp = pgrn_probe_speed(path, file->file_size, rec);
+    const double sm = pgrn_probe_speed(mirror_path, file->file_size, rec);
     if (sp > 0.0 && sm > 0.0) {
         double frac = sp / (sp + sm);
         if (frac < 0.02) frac = 0.02;
@@ -441,7 +448,7 @@ pgrn_file * pgrn_open(const char * path, const char * expected_sha256) {
             if (fstat(mfd, &ms) == 0 && (uint64_t)ms.st_size == file->file_size) {
                 pgrn_set_cache_mode(mfd);
                 file->fd2 = mfd;
-                pgrn_calibrate_stripe(file, file->max_expert_bytes);
+                pgrn_calibrate_stripe(file, file->max_expert_bytes, path, mirror_path);
                 fprintf(stderr,
                     "[PGRN] dual-SSD mirror ON: primary %.0f MB/s + mirror %.0f MB/s, "
                     "reads split %u%%/%u%% (byte-identical, CRC-checked)\n",

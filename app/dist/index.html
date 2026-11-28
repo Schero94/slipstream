@@ -875,10 +875,11 @@
                     <div class="ctrl-head"><label for="pageCacheMode"><span data-i18n="adv.pagecache">Use free memory to speed up the model</span> <span class="tag tag-lossless" data-i18n="adv.lossless">lossless</span> <span class="info" data-i18n-tip="tip.pagecache">ⓘ</span></label></div>
                     <select id="pageCacheMode" aria-describedby="pageCacheHint">
                       <option value="auto" selected data-i18n="pagecache.auto">Auto (recommended)</option>
-                      <option value="on" data-i18n="pagecache.on">On</option>
+                      <option value="on" data-i18n="pagecache.on">On (fastest, uses more memory)</option>
                       <option value="off" data-i18n="pagecache.off">Off</option>
                     </select>
-                    <p class="hint" id="pageCacheHint" data-i18n="hint.pagecache">Uses free memory as a cache for the model file — up to ~75 % faster when memory is free; hands the memory back when your Mac needs it.</p>
+                    <p class="hint" id="pageCacheHint" data-i18n="hint.pagecache">Uses free memory as a cache for the model file — much faster (up to ~75 %) when plenty of memory is free. Slipstream lets go of it when macOS gets short on memory, but on a busy Mac the system may compress other apps sooner.</p>
+                    <p class="hint" id="pageCacheEnvNote" role="note" hidden><span data-i18n="pagecache.envNote">Overridden on this Mac by PGRN_BUFFERED in the app's environment:</span> <code id="pageCacheEnvVal"></code></p>
                   </div>
                   <!-- superseded by lookahead prefetch (old co-activation prefetch measured -8 %, bench/RESULTS.md); kept hidden for the id contract --><label class="chk" hidden><input type="checkbox" id="onlinePredict" /> <span data-i18n="adv.predict">Predictive Prefetch (experimentell)</span> <span class="info" data-i18n-tip="tip.predict">ⓘ</span></label>
                 </div>

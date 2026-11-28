@@ -359,8 +359,8 @@ struct ServerConfig {
     draft_model: String, // draft gguf path (DFlash); empty for MTP/none
     #[serde(default)]
     pgrn_mirror: String, // advanced: byte-identical PGRN copy on a 2nd SSD -> dual-SSD striping
-    /// Legacy (<= 0.6.0): the Advanced "buffered reads" checkbox. Only read to migrate an old
-    /// start config: true -> page cache "on" when `pgrn_page_cache` is absent.
+    /// Legacy (<= 0.6.0): the Advanced "buffered reads" checkbox. No longer acted on: an old
+    /// start config without `pgrn_page_cache` gets Auto (see page_cache_mode).
     #[serde(default)]
     pgrn_buffered: bool,
     /// "Use free memory to speed up the model": "auto" (default) | "on" | "off".
@@ -515,15 +515,46 @@ fn dense_memory_check(free_gib: f64, gguf_bytes: u64, headroom_gb: f64) -> Resul
     ))
 }
 
-/// Page-cache setting after migrating the old `pgrn_buffered` boolean.
-fn page_cache_mode(page_cache: &str, legacy_buffered: bool) -> &'static str {
+/// Page-cache setting. Migration: no saved value (old UI, old `last_server.json`) -> Auto,
+/// whatever the legacy `pgrn_buffered` boolean says. That checkbox was never persisted by the
+/// window (it started unchecked every launch), so the only place a `true` survived is an old
+/// start config a paired Mac's StartModel would reuse; mapping it to "on" would let a stale
+/// file force the page cache on with the new semantics (fallback included). Auto is the
+/// conservative default and only turns on when the whole expert file fits in free memory.
+fn page_cache_mode(page_cache: &str, _legacy_buffered: bool) -> &'static str {
     match page_cache.trim().to_ascii_lowercase().as_str() {
         "on" => "on",
         "off" => "off",
-        "auto" => "auto",
-        _ if legacy_buffered => "on",
         _ => "auto",
     }
+}
+
+/// How aggressive an engine `PGRN_BUFFERED` value is, as the engine parses it
+/// (peregrine_pagecache.c): 0 = off (unset, "", 0, off, false, no), 1 = auto, 2 = on (anything else).
+fn page_cache_rank(v: Option<&str>) -> u8 {
+    match v.map(|s| s.trim().to_ascii_lowercase()) {
+        None => 0,
+        Some(s) if s.is_empty() || s == "0" || s == "off" || s == "false" || s == "no" => 0,
+        Some(s) if s == "auto" => 1,
+        Some(_) => 2,
+    }
+}
+
+/// The `PGRN_BUFFERED` the engine gets, given an exported value in the app's environment
+/// (`env`) and the setting's value (`ui`). Returns (value to set, None = leave unset; whether
+/// the exported value overrides the setting).
+/// - Window start: an exported value wins (developer override), and is logged + shown.
+/// - A paired Mac's StartModel (`remote`): never more aggressive than the host's own setting —
+///   the exported value only applies when it is the more conservative of the two.
+fn page_cache_effective(env: Option<&str>, ui: Option<&'static str>, remote: bool) -> (Option<String>, bool) {
+    let Some(env) = env else {
+        return (ui.map(str::to_string), false);
+    };
+    if remote && page_cache_rank(Some(env)) > page_cache_rank(ui) {
+        return (ui.map(str::to_string), false);
+    }
+    let differs = page_cache_rank(Some(env)) != page_cache_rank(ui);
+    (Some(env.to_string()), differs)
 }
 
 /// Auto may enable the page cache for every streamed run (the engine's pressure fallback
@@ -555,15 +586,16 @@ fn page_cache_env(mode: &str, broad: bool, free_gib: Option<f64>, gguf_bytes: u6
     if dense || pgrn_bytes == 0 {
         return None;
     }
-    match mode {
-        "on" => return Some("1"),
-        "auto" => {}
-        _ => return None,
+    if mode != "on" && mode != "auto" {
+        return None;
     }
     let pgrn = pgrn_bytes as f64 / GIB_F;
     let cache = cache_gb.max(0.0);
     if cache >= pgrn {
-        return None; // every expert already lives in the engine's own cache
+        return None; // every expert already lives in the engine's own cache: pointless, also for On
+    }
+    if mode == "on" {
+        return Some("1");
     }
     if broad {
         return Some("auto");
@@ -573,6 +605,14 @@ fn page_cache_env(mode: &str, broad: bool, free_gib: Option<f64>, gguf_bytes: u6
     let need = resident + cache.min(pgrn) + headroom_gb.max(0.0)
         + PAGE_CACHE_FIT_SHARE * pgrn + PAGE_CACHE_MARGIN_GIB;
     if free >= need { Some("auto") } else { None }
+}
+
+/// "On" with the PGRN on an external disk (diskutil Internal = false): no pressure fallback
+/// (`PGRN_BUFFERED_FALLBACK=0`), i.e. the pre-2026-11-28 meaning of PGRN_BUFFERED=1. Those
+/// drives (often DRAM-less USB SSDs) were the reason the old switch existed, and falling back
+/// to F_NOCACHE under pressure would make them crawl. Auto and unknown devices keep the fallback.
+fn page_cache_fallback_off(value: &str, pgrn_internal: Option<bool>) -> bool {
+    page_cache_rank(Some(value)) == 2 && pgrn_internal == Some(false)
 }
 
 /// Expert-cache eviction policy for streamed runs (engine `PGRN_EVICT`, lossless: only which
@@ -649,11 +689,33 @@ mod ui_msg_tests {
     #[test]
     fn page_cache_mode_migrates_the_old_boolean() {
         assert_eq!(page_cache_mode("", false), "auto", "default");
-        assert_eq!(page_cache_mode("", true), "on", "old buffered checkbox -> on");
+        assert_eq!(page_cache_mode("", true), "auto", "no saved value keeps Auto, even with the old checkbox");
         assert_eq!(page_cache_mode("off", true), "off", "new setting wins");
         assert_eq!(page_cache_mode(" On ", false), "on");
         assert_eq!(page_cache_mode("AUTO", true), "auto");
         assert_eq!(page_cache_mode("bogus", false), "auto");
+    }
+
+    #[test]
+    fn page_cache_env_override_and_remote_clamp() {
+        // no export: the setting
+        assert_eq!(page_cache_effective(None, Some("auto"), false), (Some("auto".into()), false));
+        assert_eq!(page_cache_effective(None, None, true), (None, false));
+        // window start: an export wins and is reported as an override when it changes the mode
+        assert_eq!(page_cache_effective(Some("1"), None, false), (Some("1".into()), true));
+        assert_eq!(page_cache_effective(Some("0"), Some("auto"), false), (Some("0".into()), true));
+        assert_eq!(page_cache_effective(Some("on"), Some("1"), false), (Some("on".into()), false));
+        // paired Mac: never beyond the host's own setting, a more conservative export applies
+        assert_eq!(page_cache_effective(Some("1"), None, true), (None, false));
+        assert_eq!(page_cache_effective(Some("1"), Some("auto"), true), (Some("auto".into()), false));
+        assert_eq!(page_cache_effective(Some("auto"), Some("1"), true), (Some("auto".into()), true));
+        assert_eq!(page_cache_effective(Some(""), Some("1"), true), (Some("".into()), true));
+        assert_eq!(page_cache_rank(Some("yes")), 2);
+        assert_eq!(page_cache_rank(Some("FALSE")), 0);
+        assert_eq!(page_cache_fallback_off("1", Some(false)), true, "On + external disk: old PGRN_BUFFERED=1 semantics");
+        assert_eq!(page_cache_fallback_off("1", Some(true)), false);
+        assert_eq!(page_cache_fallback_off("1", None), false, "unknown device: keep the fallback");
+        assert_eq!(page_cache_fallback_off("auto", Some(false)), false, "Auto keeps the fallback");
     }
 
     #[test]
@@ -666,6 +728,8 @@ mod ui_msg_tests {
         assert_eq!(page_cache_env("on", true, Some(30.0), gg, 0, 4.0, 3.0, false), None);
         assert_eq!(page_cache_env("on", true, Some(30.0), gg, gp, 4.0, 3.0, true), None);
         assert_eq!(page_cache_env("auto", true, Some(30.0), gg, gp, 10.0, 3.0, false), None);
+        assert_eq!(page_cache_env("on", true, Some(30.0), gg, gp, 10.0, 3.0, false), None, "On: cache >= PGRN is pointless");
+        assert_eq!(page_cache_env("on", false, Some(30.0), gg, gp, 9.3, 3.0, false), Some("1"), "just below the PGRN size (9.35 GiB)");
         // on -> always "1" (the engine still hands memory back), even with little free memory
         assert_eq!(page_cache_env("on", false, Some(2.0), gg, gp, 4.0, 3.0, false), Some("1"));
         assert_eq!(page_cache_env("on", false, None, qg, qp, 4.0, 3.0, false), Some("1"));
@@ -734,14 +798,15 @@ fn start_server(
             "This Mac is using another Mac's model. Stop using it first (Your Macs).",
         ));
     }
-    let out = start_server_impl(&app, cfg, &state)?;
+    let out = start_server_impl(&app, cfg, &state, false)?;
     remote.local_lifecycle();
     Ok(out)
 }
 
 /// The one start path: the window's Start and a paired Mac's StartModel (remote.rs) both go
 /// through it, so both get the same RAM admission and refusals.
-fn start_server_impl(app: &tauri::AppHandle, cfg: ServerConfig, state: &AppState) -> Result<String, String> {
+/// `remote` = a paired Mac's StartModel: the host's own settings apply (page cache clamp).
+fn start_server_impl(app: &tauri::AppHandle, cfg: ServerConfig, state: &AppState, remote: bool) -> Result<String, String> {
     if remote::using() {
         return Err(ui_err("remote_active", &[], "This Mac is using another Mac's model."));
     }
@@ -794,12 +859,37 @@ fn start_server_impl(app: &tauri::AppHandle, cfg: ServerConfig, state: &AppState
         if !cfg.pgrn_mirror.trim().is_empty() {
             cmd.env("PGRN_MIRROR", cfg.pgrn_mirror.trim());
         }
-        // Page cache ("Use free memory to speed up the model"): an exported PGRN_BUFFERED wins.
-        if std::env::var_os("PGRN_BUFFERED").is_none() {
+        // Page cache ("Use free memory to speed up the model"). An exported PGRN_BUFFERED wins
+        // for a window start (logged here and shown under the setting); a paired Mac's
+        // StartModel never goes beyond this Mac's own setting.
+        {
             let mode = page_cache_mode(&cfg.pgrn_page_cache, cfg.pgrn_buffered);
-            if let Some(v) = page_cache_env(mode, PAGE_CACHE_AUTO_BROAD, vm_stat_free_inactive_gib(),
-                gguf_total_bytes(&cfg.model), file_size(&cfg.pgrn), cfg.cache_gb, cfg.headroom_gb, cfg.dense) {
-                cmd.env("PGRN_BUFFERED", v);
+            let ui = page_cache_env(mode, PAGE_CACHE_AUTO_BROAD, vm_stat_free_inactive_gib(),
+                gguf_total_bytes(&cfg.model), file_size(&cfg.pgrn), cfg.cache_gb, cfg.headroom_gb, cfg.dense);
+            let exported = std::env::var("PGRN_BUFFERED").ok();
+            let (value, overridden) = page_cache_effective(exported.as_deref(), ui, remote);
+            if overridden {
+                use std::io::Write;
+                let _ = writeln!(&log, "[app] page cache: PGRN_BUFFERED={:?} from the app's environment overrides \
+                    the setting \"Use free memory to speed up the model\" ({mode} -> {})",
+                    exported.as_deref().unwrap_or(""), ui.unwrap_or("unset"));
+            }
+            match value {
+                Some(v) => {
+                    cmd.env("PGRN_BUFFERED", &v);
+                    // On + external PGRN disk: the old no-fallback semantics (see page_cache_fallback_off)
+                    if std::env::var_os("PGRN_BUFFERED_FALLBACK").is_none() {
+                        let internal = storage::inspect_storage(std::path::Path::new(&cfg.pgrn), "pgrn", 0, 0)
+                            .ok().and_then(|r| r.internal);
+                        if page_cache_fallback_off(&v, internal) {
+                            cmd.env("PGRN_BUFFERED_FALLBACK", "0");
+                        }
+                    }
+                }
+                // an exported value that a remote start must not use: do not inherit it
+                None => {
+                    cmd.env_remove("PGRN_BUFFERED");
+                }
             }
         }
         if cfg.pgrn_online {
@@ -1862,6 +1952,9 @@ struct Defaults {
     model_dir: String,
     embed_url: String,
     embed_file: String,
+    /// PGRN_BUFFERED exported in the app's environment (overrides the page-cache setting on
+    /// window starts; the setting shows a note), None when not set.
+    pgrn_buffered_env: Option<String>,
 }
 
 /// Sensible starting paths so the UI is pre-filled but everything stays
@@ -1896,6 +1989,7 @@ fn defaults(app: tauri::AppHandle) -> Defaults {
         model_dir,
         embed_url: EMBED_URL.into(),
         embed_file: "nomic-embed-text-v1.5.Q5_K_M.gguf".into(),
+        pgrn_buffered_env: std::env::var("PGRN_BUFFERED").ok(),
     }
 }
 
@@ -2170,7 +2264,7 @@ impl remote::AppModel for TauriModel {
         let cfg = last_cfg(&state).ok_or_else(|| {
             ui_err("no_last_config", &[], "The model was never started on this Mac; start it here once first.")
         })?;
-        start_server_impl(&self.0, cfg, &state)
+        start_server_impl(&self.0, cfg, &state, true)
     }
     fn stop(&self) {
         stop_server_impl(&self.0.state::<AppState>());

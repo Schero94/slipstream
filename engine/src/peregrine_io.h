@@ -15,9 +15,12 @@
  *   pgr_io_hint_random      scattered record reads (expert streaming)
  *   pgr_io_hint_sequential  one pass front to back (hashing, converting)
  *   pgr_io_forget           this range is consumed; no need to keep it
+ *   pgr_io_nocache          one-shot pass whose pages are never read again (GGUF
+ *                           identity hash, disk probe): uncached even with PGRN_BUFFERED
  *
- * PGRN_BUFFERED disables all of it, for drives that genuinely run smoother through
- * the page cache (DRAM-less externals) and to use free RAM as a second expert cache.
+ * PGRN_BUFFERED disables the hints (not pgr_io_nocache), for drives that genuinely run
+ * smoother through the page cache (DRAM-less externals) and to use free RAM as a second
+ * expert cache.
  * Expert-record fds go through peregrine_pagecache.h, which can switch them back to
  * F_NOCACHE at runtime under memory pressure.
  *
@@ -62,6 +65,22 @@ static inline void pgr_io_hint_random(int fd) {
     (void) posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
 #else
     (void) fd;
+#endif
+}
+
+/* Always uncached, whatever PGRN_BUFFERED says. The identity hash reads the whole GGUF
+ * once at every start; with PGRN_BUFFERED it used to fill the page cache with ~11-21 GB
+ * the pressure fallback never dropped (it only knows the PGRN fds). 8 MiB reads keep it at
+ * 1.7-1.9 GB/s without read-ahead (bench/RESULTS.md 2026-11-28). */
+static inline void pgr_io_nocache(int fd, int sequential) {
+    if (fd < 0) return;
+#if defined(__APPLE__)
+    (void) sequential;
+    (void) fcntl(fd, F_NOCACHE, 1);
+#elif defined(__linux__)
+    (void) posix_fadvise(fd, 0, 0, sequential ? POSIX_FADV_SEQUENTIAL : POSIX_FADV_RANDOM);
+#else
+    (void) fd; (void) sequential;
 #endif
 }
 

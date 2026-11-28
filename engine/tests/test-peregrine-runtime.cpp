@@ -1,6 +1,7 @@
 #include "../src/peregrine_runtime.h"
 #include "../src/peregrine_compact.h"
 #include "../src/peregrine_pagecache.h"
+#include "../src/peregrine_pgrn.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -119,6 +120,7 @@ static int test_pagecache() {
     // ---- policy (pure) ----
     pgr_pc_policy pol; const char * why = nullptr; const uint64_t pg = 16384, GIBP = (1ull << 30) / pg;
     pgr_pc_policy_init(&pol, 1, 30.0, 1ull << 30, 100ull << 30, pg);   // creep bound out of the way
+    pol.load_t = 0.0;                                        // load finished at t=0: grace until 30 s
     pgr_pc_sample s{0.0, 1, 100 * GIBP / 10, 5};
     CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
     s.t = 3; s.compressor += GIBP * 2;                       // load burst inside the 30 s grace
@@ -143,32 +145,92 @@ static int test_pagecache() {
     // slow growth (0.6 GiB per 10 s) does not yield; a shrinking compressor never does
     for (int i = 1; i <= 20; ++i) { s.t = 141 + i; s.compressor += GIBP * 6 / 100; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0); }
     s.t = 170; s.compressor -= GIBP * 3; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
-    // any swap-out yields
-    s.t = 171; s.swapouts += 1; CHECK(pgr_pc_policy_step(&pol, &s, &why) == -1 && std::strstr(why, "swap"));
-    s.t = 172; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
-    // backoff 2 (yield within 10 min of a restore) -> 120 s calm needed
+    // finding 3: a single swap-out (or a few) does not yield; > 256 pages within 10 s does
+    s.t = 171; s.swapouts += 1; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.active == 1);
+    s.t = 172; s.swapouts += 200; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.active == 1);
+    s.t = 173; s.swapouts += 60; CHECK(pgr_pc_policy_step(&pol, &s, &why) == -1 && std::strstr(why, "swap"));
+    // backoff 2 (yield within 10 min of a restore) -> 120 s calm needed; the swap burst must
+    // leave the 10 s window before calm starts
     CHECK(pol.backoff == 2);
-    s.t = 291; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
-    s.t = 292; CHECK(pgr_pc_policy_step(&pol, &s, &why) == +1);
+    s.t = 180; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.calm_since < 0);
+    s.t = 184; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.calm_since == 184);
+    s.t = 303; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    s.t = 304; CHECK(pgr_pc_policy_step(&pol, &s, &why) == +1);
     // backoff resets after 10 min active; critical yields
-    s.t = 900; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.backoff == 0);
-    s.t = 901; s.level = 4; CHECK(pgr_pc_policy_step(&pol, &s, &why) == -1 && std::strstr(why, "critical"));
-    // slow creep: +0.09 GiB/s never trips the 10 s window but trips the 3 GiB bound; staying
-    // calm is not enough to come back while the compressor stays up, only once it shrank
-    pgr_pc_policy_init(&pol, 1, 30.0, 1ull << 30, 3ull << 30, pg);
+    s.t = 905; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.backoff == 0);
+    s.t = 906; s.level = 4; CHECK(pgr_pc_policy_step(&pol, &s, &why) == -1 && std::strstr(why, "critical"));
+    // a few swap-outs together with compressor growth (>= 1/4 GiB in 10 s) do yield
+    pgr_pc_policy_init(&pol, 1, 30.0, 1ull << 30, 100ull << 30, pg); pol.load_t = 0.0; pol.grace_s = 0.0;   // loaded, no grace
+    s = pgr_pc_sample{0.0, 1, 5 * GIBP, 1000};
+    CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    s.t = 1; s.compressor += GIBP / 5; s.swapouts += 10; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    s.t = 2; s.compressor += GIBP / 10; CHECK(pgr_pc_policy_step(&pol, &s, &why) == -1 && std::strstr(why, "swap"));
+
+    // finding 2a: slow creep (+0.09 GiB/s) never trips the 10 s window but trips the 3 GiB
+    // bound over the sliding baseline (lowest 30 s average)
+    pgr_pc_policy_init(&pol, 1, 30.0, 1ull << 30, 3ull << 30, pg); pol.load_t = 0.0; pol.grace_s = 0.0;   // loaded, no grace
     s = pgr_pc_sample{0.0, 1, 5 * GIBP, 0};
     CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
     int yielded_at = -1;
-    for (int i = 1; i <= 60 && yielded_at < 0; ++i) {
+    for (int i = 1; i <= 80 && yielded_at < 0; ++i) {
         s.t = i; s.compressor += GIBP * 9 / 100;
         const int d = pgr_pc_policy_step(&pol, &s, &why);
-        if (d == -1) { yielded_at = i; CHECK(std::strstr(why, "since start")); } else CHECK(d == 0);
+        if (d == -1) { yielded_at = i; CHECK(std::strstr(why, "grew")); } else CHECK(d == 0);
     }
-    CHECK(yielded_at == 34);                                 // 34 x 0.09 GiB >= 3 GiB
-    s.t = 200; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
-    s.t = 300; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.active == 0);   // still 3 GiB up
-    s.t = 301; s.compressor -= GIBP * 2; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);  // 1 GiB up: calm
-    s.t = 331; CHECK(pgr_pc_policy_step(&pol, &s, &why) == +1);
+    CHECK(yielded_at == 48);                                 // 0.09 x 48 - (bucket avg 0.09 x 14.5) >= 3 GiB
+    // ... and recovers although the compressor stays up (old code: latched off for good)
+    s.t = 100; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.calm_since == 100);
+    s.t = 130; CHECK(pgr_pc_policy_step(&pol, &s, &why) == +1 && pol.active == 1);
+
+    // finding 2b: recover after a squeeze that kept growing after the yield, then held
+    pgr_pc_policy_init(&pol, 1, 30.0, 1ull << 30, 3ull << 30, pg); pol.load_t = 0.0; pol.grace_s = 0.0;   // loaded, no grace
+    s = pgr_pc_sample{0.0, 1, 5 * GIBP, 0};
+    CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    int squeeze_yield = -1, restored_at = -1;
+    for (int i = 1; i <= 700 && restored_at < 0; ++i) {
+        s.t = i; if (i <= 20) s.compressor += GIBP * 4 / 10;  // 8 GiB squeeze in 20 s, then held
+        const int d = pgr_pc_policy_step(&pol, &s, &why);
+        if (d == -1) { CHECK(squeeze_yield < 0); squeeze_yield = i; }
+        if (d == +1) restored_at = i;
+    }
+    CHECK(squeeze_yield == 3);                               // 1.2 GiB in 2 s
+    CHECK(restored_at >= 50 && restored_at <= 20 + 300 + 30 + 1);   // bounded by the 5 min window
+
+    // finding 2c: slow unrelated drift (+3 GiB over 30 min) never latches buffered off
+    pgr_pc_policy_init(&pol, 1, 30.0, 1ull << 30, 3ull << 30, pg); pol.load_t = 0.0; pol.grace_s = 0.0;   // loaded, no grace
+    s = pgr_pc_sample{0.0, 1, 5 * GIBP, 0};
+    for (int i = 0; i <= 3600; ++i) {
+        s.t = i; s.compressor = 5 * GIBP + (uint64_t)((double)(3 * GIBP) * i / 1800.0 + 0.5);
+        CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.active == 1);
+    }
+
+    // finding 2d: an app quits (compressor -4 GiB), then memory slowly fills again back to
+    // the old level (+1 GiB per 5 min): no yield (old code: base latched at the low)
+    pgr_pc_policy_init(&pol, 1, 30.0, 1ull << 30, 3ull << 30, pg); pol.load_t = 0.0; pol.grace_s = 0.0;   // loaded, no grace
+    for (int i = 0; i <= 1500; ++i) {
+        double gib = 10.0;
+        if (i >= 100) gib = 6.0 + (i - 100) / 300.0; if (gib > 10.0) gib = 10.0;
+        s = pgr_pc_sample{(double)i, 1, (uint64_t)(gib * (double)GIBP), 0};
+        CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.active == 1);
+    }
+    // finding 4: without a load-done the growth criteria wait 120 s; with one, 30 s after it
+    pgr_pc_policy_init(&pol, 1, 30.0, 1ull << 30, 3ull << 30, pg);
+    s = pgr_pc_sample{0.0, 1, 5 * GIBP, 0};
+    CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    for (int i = 1; i <= 50; ++i) { s.t = i; s.compressor += GIBP / 5; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0); }  // load: +10 GiB
+    pol.load_t = 50.0;                                       // load done
+    s.t = 70; s.compressor += GIBP; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);   // warmup, still graced
+    s.t = 81; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0); // grace over: baseline re-set here
+    s.t = 82; s.compressor += GIBP * 12 / 10; CHECK(pgr_pc_policy_step(&pol, &s, &why) == -1 && std::strstr(why, "compress"));
+    pgr_pc_policy_init(&pol, 1, 30.0, 1ull << 30, 3ull << 30, pg);   // never a load-done
+    s = pgr_pc_sample{0.0, 1, 5 * GIBP, 0};
+    for (int i = 0; i < 120; i += 5) { s.t = i; s.compressor += GIBP; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0); }
+    s.t = 121; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    s.t = 125; s.compressor += GIBP * 12 / 10; CHECK(pgr_pc_policy_step(&pol, &s, &why) == -1);
+
+    // finding 6: the poll interval is clamped (a value < 1 ms busy-spun the monitor)
+    CHECK(pgr_pc_clamp_poll_ms(0.5) == 50.0 && pgr_pc_clamp_poll_ms(0.0) == 50.0);
+    CHECK(pgr_pc_clamp_poll_ms(1000.0) == 1000.0 && pgr_pc_clamp_poll_ms(1e9) == 60000.0);
 
     // ---- runtime switch: outputs bitwise identical with a flip mid-decode ----
     const std::string path = fixture(true); CHECK(!path.empty());
@@ -186,6 +248,41 @@ static int test_pagecache() {
     CHECK(run_sequence(path, -1, -1, steady, path) == 0);    // buffered throughout
     CHECK(ref.size() == 48 * REC && ref == flipped && ref == steady);
     setenv("PGRN_BUFFERED", "auto", 1); pgr_pc_reload_env(); CHECK(pgr_pc_mode() == PGR_PC_AUTO);
+    // finding 5: auto with failing memory readings starts on F_NOCACHE (fail closed)
+    pgr_pc_test_fail_readings(1);
+    {
+        int fd = open(path.c_str(), O_RDONLY); CHECK(fd >= 0);
+        pgr_pc_track(fd); CHECK(pgr_pc_active() == 0 && pgr_pc_tracked() == 1);
+        pgr_pc_untrack(fd); close(fd);
+    }
+    pgr_pc_test_fail_readings(0);
+    // finding 12: the dual-SSD mirror probe reads through its own F_NOCACHE fds, so even in
+    // buffered mode the mirror file is not pulled into the page cache by the probe
+    {
+        const std::string mirror = fixture(true); CHECK(!mirror.empty());
+        setenv("PGRN_BUFFERED", "1", 1); setenv("PGRN_BUFFERED_FALLBACK", "0", 1); pgr_pc_reload_env();
+        pgr_pc_set_active(0, 1, "test drop");                // nothing tracked: no-op
+        // drop both files' pages (written moments ago) with the same unprivileged msync
+        for (const std::string * f : {&path, &mirror}) {
+            int fd = open(f->c_str(), O_RDONLY); CHECK(fd >= 0);
+            struct stat st; CHECK(fstat(fd, &st) == 0);
+            void * m = mmap(nullptr, (size_t) st.st_size, PROT_READ, MAP_SHARED, fd, 0); CHECK(m != MAP_FAILED);
+            msync(m, (size_t) st.st_size, MS_INVALIDATE); munmap(m, (size_t) st.st_size); close(fd);
+        }
+        if (resident_fraction(mirror) <= 0.01) {
+            setenv("PGRN_MIRROR", mirror.c_str(), 1);
+            pgrn_file * f = pgrn_open(path.c_str(), SHA);
+            unsetenv("PGRN_MIRROR");
+            CHECK(f != nullptr && pgr_pc_active() == 1 && pgr_pc_tracked() == 2);
+            const double res = resident_fraction(mirror);
+            pgrn_close(f);
+            if (res > 0.01) { std::printf("mirror probe cached %.2f of the mirror\n", res); return 1; }
+        } else {
+            std::printf("SKIP mirror probe residency: could not drop the fixture (%.2f)\n", resident_fraction(mirror));
+        }
+        unlink(mirror.c_str());
+        pgr_pc_reload_env();
+    }
     setenv("PGRN_BUFFERED", "off", 1); pgr_pc_reload_env(); CHECK(pgr_pc_mode() == PGR_PC_OFF);
     unsetenv("PGRN_BUFFERED"); unsetenv("PGRN_BUFFERED_FALLBACK"); pgr_pc_reload_env();
     unlink(path.c_str());

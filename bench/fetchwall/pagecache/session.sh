@@ -20,16 +20,16 @@ swapouts() { vm_stat | awk '/Swapouts/ {gsub("\\.","",$2); print $2}'; }
 file_gib() { vm_stat | awk '/File-backed pages/ {gsub("\\.","",$3); printf "%.2f", $3*16384/2^30}'; }
 pres() { sysctl -n kern.memorystatus_vm_pressure_level; }
 pgrn_pct() { "$FINCORE" "$PGRN" | awk '{print $3}'; }
-S0=$(swap_mb); SO0=$(swapouts); T0=$(date +%s)
+S0=$(swap_mb); SO0=$(swapouts); T0=$(date +%s); T0F=$(python3 -c "import time;print(time.time())")
 echo "# $STAMP $LABEL cache=$CACHE env=$* swap0=$S0 file_gib0=$(file_gib) pgrn_pct0=$(pgrn_pct) pressure0=$(pres)" | tee -a "$LOG"
 env "$@" "$BIN" -m "$GGUF" --pgrn "$PGRN" --pgrn-cache-gb "$CACHE" --pgrn-io-threads "${IO:-8}" \
   --pgrn-compact-slots --gpu-layers 99 -c "${CTX:-4096}" --parallel 1 -b "${UB:-2048}" -ub "${UB:-2048}" \
   ${SPEC_ARGS:-} --host 127.0.0.1 --port "$PORT" >> "$LOG" 2>&1 &
 PID=$!
 trap 'kill $PID 2>/dev/null; sleep 1; kill -9 $PID 2>/dev/null' EXIT INT TERM
-for i in $(seq 1 600); do curl -sf "http://127.0.0.1:$PORT/health" >/dev/null && break; kill -0 $PID 2>/dev/null || break; sleep 1; done
+for i in $(seq 1 3000); do curl -sf "http://127.0.0.1:$PORT/health" >/dev/null && break; kill -0 $PID 2>/dev/null || break; sleep 0.2; done
 kill -0 $PID 2>/dev/null || { echo "session: server exited before healthy, see $LOG" >&2; exit 1; }
-LOAD_S=$(( $(date +%s) - T0 ))
+LOAD_S=$(python3 -c "import time;print(f'{time.time()-$T0F:.1f}')")   # start -> /health, 0.2 s polling
 req() { python3 -c 'import json,sys
 p=open(sys.argv[1]).read().splitlines()[int(sys.argv[2])]
 print(json.dumps({"prompt": "<|im_start|>user\n"+p+"<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",

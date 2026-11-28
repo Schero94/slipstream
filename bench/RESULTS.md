@@ -5193,3 +5193,42 @@ when free + inactive ≥ resident + cache + reserve (the `metal_memory_check` ne
 Groot and ≥ 32.5 GiB for Qwen3.6 at 4 GiB cache — rarely true with other apps open, so most users get
 the win only with "On" (which now also hands memory back). Next: fixed-size squeeze test; if the auto
 arm's swap ≤ default at equal hog size, flip `PAGE_CACHE_AUTO_BROAD` (one constant in main.rs).
+
+## 2026-11-28 late — page cache review fixes (commit after 21eb941)
+
+Review findings on the auto mode / pressure fallback, fixed in `src/peregrine_pagecache.c`, `peregrine_io.h`,
+`peregrine_sha256.c`, `peregrine_pgrn.c`, `src/llama.cpp` (load-done hook) and `main.rs`:
+identity hash always F_NOCACHE (was buffered whenever PGRN_BUFFERED was set, never dropped); creep baseline
+= lowest 30 s average over a sliding 5 min, re-set at every yield/restore/end of grace (was the lowest value
+since start → latched off after a squeeze, after slow drift, or after an app quit); swap criterion needs
+> 256 pages in 10 s or swap + ≥ 0.25 GiB compressor growth (was: any single swap-out); growth grace starts
+30 s after the model load finished (was: 30 s after the first PGRN open, i.e. inside the GGUF hash); memory
+readings failing → logged once, auto stays F_NOCACHE (fail closed), retried; poll clamped ≥ 50 ms; the
+cache drop runs outside the lock on dup()ed fds, partial failures logged; mirror probe on its own F_NOCACHE
+fds; app: On also off when cache ≥ PGRN, On + external PGRN disk → PGRN_BUFFERED_FALLBACK=0, exported
+PGRN_BUFFERED logged + UI note, paired-Mac StartModel clamped to the host setting, no saved value = Auto.
+
+Tests: ctest -R peregrine 14/14 (new: sha256 of a 24 MiB file with PGRN_BUFFERED=1 equal to the one-shot
+digest and ≤ 5 % resident afterwards — the old code left 100 % resident; mirror probe leaves the mirror
+0 % resident — the old code 78 %; fail-closed start; policy tests for recover-after-squeeze, 30 min slow
+drift without a yield, app-quit drop + slow refill without a yield, swap thresholds, load-done grace,
+poll clamp), cargo test --workspace 340, app 122 + 1 ignored, node contracts 9/9.
+
+**Re-run, cold, 1 session per arm** (fdrop → fincore 0.0 % for GGUF and PGRN, 25 s cooldown, `session.sh`:
+app regime, cache 4 GiB, PGRN_EVICT=decay, 6 × 160 + 1 × 512 tokens; load = start → /health, 0.2 s polling).
+Binary built 23:11:45, newer than every source.
+
+| Model | arm | load s | decode tok/s req 0–5 (mean) | req 6 (512 tok) | PGRN cached | swap Δ | out hashes |
+|---|---|---:|---:|---:|---:|---:|---|
+| Groot-19B-A3B | default | 9.4 | 13.42 (11.9–14.6) | 12.42 | 0 % | 0 | 7/7 = auto |
+| Groot-19B-A3B | auto | 8.9 | 24.27 (22.6–25.3) | 22.08 | 81 → 97 % | 0 | 7/7 = default |
+| Qwen3.6-35B-A3B | default | 16.6 | 10.23 (9.1–11.7) | 8.95 | 0 % | 0 | 7/7 = auto |
+| Qwen3.6-35B-A3B | auto | 17.3 | 16.54 (14.8–17.9) | 12.32* | 52–55 % → 0 % | −16 MB | 7/7 = default |
+
+- Load time stays at ~9 s Groot / ~16–17 s Qwen with the hash now always F_NOCACHE (21eb941: 8.7 / 15.8 s,
+  loadtime.sh). The identity check passed in every start (it refuses to load otherwise).
+- \* Qwen auto yielded once during req 6: "macOS is compressing other apps' memory" (≥ 1 GiB in 10 s,
+  pressure normal, 0 swap-outs), drop 218 ms, file-backed 12.5 → 3.1 GiB; req 6 finished at F_NOCACHE speed.
+  Same criterion as 21eb941 (unchanged by these fixes); one run cannot say whether the growth came from the
+  page cache or from something else on the Mac. Groot auto: no yield.
+- Gains in line with 21eb941 (+81 % Groot, +62 % Qwen on req 0–5). System swap 4120.75 MB before and after.

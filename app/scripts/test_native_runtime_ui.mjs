@@ -58,20 +58,27 @@ assert.deepEqual([...pcOpts.matchAll(/<option value="(\w+)"/g)].map((m) => m[1])
 assert.match(pcOpts, /<option value="auto" selected/);
 assert.match(html, /id="pageCacheHint" data-i18n="hint.pagecache"/);
 assert.doesNotMatch(html, /id="bufferedReads"/);
-for (const key of ["adv.pagecache", "pagecache.auto", "pagecache.on", "pagecache.off", "hint.pagecache", "tip.pagecache"]) {
+for (const key of ["adv.pagecache", "pagecache.auto", "pagecache.on", "pagecache.off", "pagecache.envNote", "hint.pagecache", "tip.pagecache"]) {
   const n = (js.match(new RegExp(`"${key.replace(".", "\\.")}":`, "g")) || []).length;
   assert.ok(n >= 4, `${key}: EN+DE strings in both dictionaries (found ${n})`);
 }
-assert.match(js, /"hint\.pagecache": "Uses free memory as a cache for the model file — up to ~75 % faster when memory is free; hands the memory back when your Mac needs it\."/);
+assert.match(js, /"hint\.pagecache": "Uses free memory as a cache for the model file — much faster \(up to ~75 %\) when plenty of memory is free\. Slipstream lets go of it when macOS gets short on memory, but on a busy Mac the system may compress other apps sooner\."/);
+assert.match(js, /"pagecache\.on": "On \(fastest, uses more memory\)"/);
+assert.match(js, /"pagecache\.on": "An \(am schnellsten, braucht mehr Speicher\)"/);
+// an exported PGRN_BUFFERED is shown under the setting (defaults().pgrn_buffered_env)
+assert.match(html, /id="pageCacheEnvNote" role="note" hidden><span data-i18n="pagecache\.envNote">/);
+assert.match(js, /function updatePageCacheEnvNote\(\)/);
+assert.match(rust, /pgrn_buffered_env: std::env::var\("PGRN_BUFFERED"\)\.ok\(\)/);
 assert.match(js, /"hint\.pagecache": "Nutzt freien Arbeitsspeicher/);
 assert.match(js, /const PAGE_CACHE_MODES = \["auto", "on", "off"\];/);
 assert.match(js, /return PAGE_CACHE_MODES\.includes\(v\) \? v : "auto";/);
 assert.match(js, /pgrn_page_cache:\s*pageCacheFromUi\(\)/);
 assert.match(js, /pageCache: pageCacheFromUi\(\)/, "restart note sees the setting");
 assert.match(rust, /pgrn_page_cache: String/);
-assert.match(rust, /_ if legacy_buffered => "on"/);
+assert.doesNotMatch(rust, /_ if legacy_buffered => "on"/, "no saved value keeps Auto");
 assert.match(rust, /page_cache_env\(mode, PAGE_CACHE_AUTO_BROAD, vm_stat_free_inactive_gib\(\)/);
-assert.match(rust, /if std::env::var_os\("PGRN_BUFFERED"\)\.is_none\(\)/);
+assert.match(rust, /page_cache_effective\(exported\.as_deref\(\), ui, remote\)/);
+assert.match(rust, /start_server_impl\(&self\.0, cfg, &state, true\)/, "paired Mac start is clamped");
 
 // Backend errors are "[code ...] English" and mapped to EN/DE; no German literals on the
 // start/stop/download/convert paths.

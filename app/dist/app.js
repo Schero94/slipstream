@@ -1035,9 +1035,10 @@ const COCKPIT_I18N = {
     "adv.lossless": "lossless",
     "hint.lookahead": "Predicts which experts the next layers will route to and reads them from the SSD before they are needed. Output stays identical; a wrong guess costs some extra SSD reads.",
     "adv.layermajor": "Fast prompt reading", "adv.experimental": "experimental",
-    "adv.pagecache": "Use free memory to speed up the model", "pagecache.auto": "Auto (recommended)", "pagecache.on": "On", "pagecache.off": "Off",
-    "hint.pagecache": "Uses free memory as a cache for the model file — up to ~75 % faster when memory is free; hands the memory back when your Mac needs it.",
-    "tip.pagecache": "Engine setting PGRN_BUFFERED: the model file's experts are read through macOS's file cache instead of around it. Same answers. Measured on an M3 Pro (36 GB, 4 GiB cache): Groot 13.6 → 24.1 tok/s, Qwen3.6 10.3 → 17.0 tok/s. When another app needs memory (macOS starts compressing, swapping or reports pressure), the engine stops using the cache and hands it back within a second, and uses it again after 30 s of calm. Auto turns it on at Start only if the free memory holds the model, its cache and the whole model file plus 4 GiB to spare. On: always. Off: never.",
+    "adv.pagecache": "Use free memory to speed up the model", "pagecache.auto": "Auto (recommended)", "pagecache.on": "On (fastest, uses more memory)", "pagecache.off": "Off",
+    "pagecache.envNote": "Overridden on this Mac by PGRN_BUFFERED in the app's environment:",
+    "hint.pagecache": "Uses free memory as a cache for the model file — much faster (up to ~75 %) when plenty of memory is free. Slipstream lets go of it when macOS gets short on memory, but on a busy Mac the system may compress other apps sooner.",
+    "tip.pagecache": "Engine setting PGRN_BUFFERED: the model file's experts are read through macOS's file cache instead of around it. Same answers. Measured on an M3 Pro (36 GB, 4 GiB cache): Groot 13.6 → 24.1 tok/s, Qwen3.6 10.3 → 17.0 tok/s. The cost: while the file cache holds memory, macOS may compress other apps sooner. When memory gets short (macOS reports pressure, swaps a lot, or compresses fast or keeps compressing more), the engine stops using the cache and hands it back within about a second, and uses it again after 30 s of calm. Auto (recommended) turns it on at Start only if the free memory holds the model, its cache and the whole model file plus 4 GiB to spare. On: whenever the model streams (not if its cache already holds the whole file); with the model file on an external disk, On keeps the file cache even under pressure, as the old switch did. Off: never.",
     "hint.layermajor": "Reads a long prompt about a third faster, with the same answers. In our test a coding agent's first 40,000-token prompt took 137 s instead of 190 s. Only used when the model streams from the SSD. You can stop a long prompt at any time, and the progress is shown while it is read. On by default.",
     "tip.layermajor": "Engine setting PGRN_LAYER_MAJOR=1 (layer-major prefill): each expert is read from the SSD once per long prompt instead of once per batch. Logical batch as large as the context (max 40,960 tokens), ubatch 2048. Output is bit-identical with it on or off.",
     "tip.lookahead": "Engine setting PGRN_LOOKAHEAD = layers ahead (default 2). Unlike predictive prefetch, which learns co-firing experts over time, lookahead predicts the next layer’s experts from the current one. Off by default.",
@@ -1074,9 +1075,10 @@ const COCKPIT_I18N = {
     "adv.lossless": "verlustfrei",
     "hint.lookahead": "Sagt voraus, welche Experten die nächsten Layer brauchen, und liest sie vorher von der SSD. Die Ausgabe bleibt identisch; ein falscher Tipp kostet zusätzliche SSD-Reads.",
     "adv.layermajor": "Schnelles Prompt-Lesen", "adv.experimental": "experimentell",
-    "adv.pagecache": "Freien Arbeitsspeicher nutzen, um das Modell zu beschleunigen", "pagecache.auto": "Auto (empfohlen)", "pagecache.on": "An", "pagecache.off": "Aus",
-    "hint.pagecache": "Nutzt freien Arbeitsspeicher als Zwischenspeicher für die Modelldatei — bis zu ~75 % schneller, wenn Speicher frei ist; gibt den Speicher zurück, sobald dein Mac ihn braucht.",
-    "tip.pagecache": "Engine-Einstellung PGRN_BUFFERED: Die Experten der Modelldatei werden über den Datei-Cache von macOS gelesen statt an ihm vorbei. Gleiche Antworten. Gemessen auf einem M3 Pro (36 GB, 4 GiB Cache): Groot 13,6 → 24,1 tok/s, Qwen3.6 10,3 → 17,0 tok/s. Braucht eine andere App Speicher (macOS beginnt zu komprimieren, auszulagern oder meldet Speicherdruck), hört die Engine auf, den Cache zu nutzen, gibt ihn innerhalb einer Sekunde zurück und nutzt ihn nach 30 s Ruhe wieder. Auto schaltet es beim Start nur ein, wenn der freie Speicher das Modell, seinen Cache und die ganze Modelldatei plus 4 GiB Reserve fasst. An: immer. Aus: nie.",
+    "adv.pagecache": "Freien Arbeitsspeicher nutzen, um das Modell zu beschleunigen", "pagecache.auto": "Auto (empfohlen)", "pagecache.on": "An (am schnellsten, braucht mehr Speicher)", "pagecache.off": "Aus",
+    "pagecache.envNote": "Auf diesem Mac überschrieben durch PGRN_BUFFERED in der Umgebung der App:",
+    "hint.pagecache": "Nutzt freien Arbeitsspeicher als Zwischenspeicher für die Modelldatei — deutlich schneller (bis zu ~75 %), wenn viel Speicher frei ist. Slipstream gibt ihn wieder frei, wenn macOS der Speicher knapp wird, aber auf einem ausgelasteten Mac komprimiert das System andere Apps womöglich früher.",
+    "tip.pagecache": "Engine-Einstellung PGRN_BUFFERED: Die Experten der Modelldatei werden über den Datei-Cache von macOS gelesen statt an ihm vorbei. Gleiche Antworten. Gemessen auf einem M3 Pro (36 GB, 4 GiB Cache): Groot 13,6 → 24,1 tok/s, Qwen3.6 10,3 → 17,0 tok/s. Der Preis: Solange der Datei-Cache Speicher belegt, komprimiert macOS andere Apps womöglich früher. Wird der Speicher knapp (macOS meldet Speicherdruck, lagert viel aus oder komprimiert schnell oder immer mehr), hört die Engine auf, den Cache zu nutzen, gibt ihn innerhalb etwa einer Sekunde zurück und nutzt ihn nach 30 s Ruhe wieder. Auto (empfohlen) schaltet es beim Start nur ein, wenn der freie Speicher das Modell, seinen Cache und die ganze Modelldatei plus 4 GiB Reserve fasst. An: immer, wenn das Modell streamt (nicht, wenn sein Cache schon die ganze Datei fasst); liegt die Modelldatei auf einer externen Platte, behält An den Datei-Cache auch unter Speicherdruck, wie der alte Schalter. Aus: nie.",
     "hint.layermajor": "Liest einen langen Prompt etwa ein Drittel schneller, mit denselben Antworten. In unserem Test dauerte der erste 40.000-Token-Prompt eines Coding-Agenten 137 s statt 190 s. Nur aktiv, wenn das Modell von der SSD streamt. Ein langer Prompt lässt sich jederzeit abbrechen, und der Fortschritt wird beim Lesen angezeigt. Standardmäßig an.",
     "tip.layermajor": "Engine-Einstellung PGRN_LAYER_MAJOR=1 (Layer-Major-Prefill): Jeder Experte wird pro langem Prompt einmal von der SSD gelesen statt einmal pro Batch. Logischer Batch so groß wie der Kontext (max. 40.960 Tokens), Ubatch 2048. Die Ausgabe ist mit und ohne bitgleich.",
     "tip.lookahead": "Engine-Einstellung PGRN_LOOKAHEAD = Layer voraus (Standard 2). Anders als Predictive Prefetch, das gemeinsam feuernde Experten über die Zeit lernt, sagt Lookahead die Experten des nächsten Layers aus dem aktuellen voraus. Standard aus.",
@@ -1150,9 +1152,10 @@ const JOURNEY_I18N = {
     "adv.steer": "Turbo (experimental)",
     "hint.lookahead": "Reads the experts the next layer is predicted to need before it asks for them. Measured lossless, 29–33 % faster decoding at 4–8 GiB cache. On by default.",
     "adv.layermajor": "Fast prompt reading", "adv.experimental": "experimental",
-    "adv.pagecache": "Use free memory to speed up the model", "pagecache.auto": "Auto (recommended)", "pagecache.on": "On", "pagecache.off": "Off",
-    "hint.pagecache": "Uses free memory as a cache for the model file — up to ~75 % faster when memory is free; hands the memory back when your Mac needs it.",
-    "tip.pagecache": "Engine setting PGRN_BUFFERED: the model file's experts are read through macOS's file cache instead of around it. Same answers. Measured on an M3 Pro (36 GB, 4 GiB cache): Groot 13.6 → 24.1 tok/s, Qwen3.6 10.3 → 17.0 tok/s. When another app needs memory (macOS starts compressing, swapping or reports pressure), the engine stops using the cache and hands it back within a second, and uses it again after 30 s of calm. Auto turns it on at Start only if the free memory holds the model, its cache and the whole model file plus 4 GiB to spare. On: always. Off: never.",
+    "adv.pagecache": "Use free memory to speed up the model", "pagecache.auto": "Auto (recommended)", "pagecache.on": "On (fastest, uses more memory)", "pagecache.off": "Off",
+    "pagecache.envNote": "Overridden on this Mac by PGRN_BUFFERED in the app's environment:",
+    "hint.pagecache": "Uses free memory as a cache for the model file — much faster (up to ~75 %) when plenty of memory is free. Slipstream lets go of it when macOS gets short on memory, but on a busy Mac the system may compress other apps sooner.",
+    "tip.pagecache": "Engine setting PGRN_BUFFERED: the model file's experts are read through macOS's file cache instead of around it. Same answers. Measured on an M3 Pro (36 GB, 4 GiB cache): Groot 13.6 → 24.1 tok/s, Qwen3.6 10.3 → 17.0 tok/s. The cost: while the file cache holds memory, macOS may compress other apps sooner. When memory gets short (macOS reports pressure, swaps a lot, or compresses fast or keeps compressing more), the engine stops using the cache and hands it back within about a second, and uses it again after 30 s of calm. Auto (recommended) turns it on at Start only if the free memory holds the model, its cache and the whole model file plus 4 GiB to spare. On: whenever the model streams (not if its cache already holds the whole file); with the model file on an external disk, On keeps the file cache even under pressure, as the old switch did. Off: never.",
     "hint.layermajor": "Reads a long prompt about a third faster, with the same answers. In our test a coding agent's first 40,000-token prompt took 137 s instead of 190 s. Only used when the model streams from the SSD. You can stop a long prompt at any time, and the progress is shown while it is read. On by default.",
     "tip.layermajor": "Engine setting PGRN_LAYER_MAJOR=1 (layer-major prefill): each expert is read from the SSD once per long prompt instead of once per batch. Logical batch as large as the context (max 40,960 tokens), ubatch 2048. Output is bit-identical with it on or off.",
     "tip.lookahead": "Engine setting PGRN_LOOKAHEAD. Unlike predictive prefetch, which learns co-firing experts over time, lookahead predicts the next layer’s experts from the current one. Output is identical with it on or off.",
@@ -1218,9 +1221,10 @@ const JOURNEY_I18N = {
     "adv.steer": "Turbo (experimentell)",
     "hint.lookahead": "Liest die Experten, die der nächste Layer voraussichtlich braucht, bevor er sie anfragt. Gemessen verlustfrei, 29–33 % schnelleres Decoding bei 4–8 GiB Cache. Standardmäßig an.",
     "adv.layermajor": "Schnelles Prompt-Lesen", "adv.experimental": "experimentell",
-    "adv.pagecache": "Freien Arbeitsspeicher nutzen, um das Modell zu beschleunigen", "pagecache.auto": "Auto (empfohlen)", "pagecache.on": "An", "pagecache.off": "Aus",
-    "hint.pagecache": "Nutzt freien Arbeitsspeicher als Zwischenspeicher für die Modelldatei — bis zu ~75 % schneller, wenn Speicher frei ist; gibt den Speicher zurück, sobald dein Mac ihn braucht.",
-    "tip.pagecache": "Engine-Einstellung PGRN_BUFFERED: Die Experten der Modelldatei werden über den Datei-Cache von macOS gelesen statt an ihm vorbei. Gleiche Antworten. Gemessen auf einem M3 Pro (36 GB, 4 GiB Cache): Groot 13,6 → 24,1 tok/s, Qwen3.6 10,3 → 17,0 tok/s. Braucht eine andere App Speicher (macOS beginnt zu komprimieren, auszulagern oder meldet Speicherdruck), hört die Engine auf, den Cache zu nutzen, gibt ihn innerhalb einer Sekunde zurück und nutzt ihn nach 30 s Ruhe wieder. Auto schaltet es beim Start nur ein, wenn der freie Speicher das Modell, seinen Cache und die ganze Modelldatei plus 4 GiB Reserve fasst. An: immer. Aus: nie.",
+    "adv.pagecache": "Freien Arbeitsspeicher nutzen, um das Modell zu beschleunigen", "pagecache.auto": "Auto (empfohlen)", "pagecache.on": "An (am schnellsten, braucht mehr Speicher)", "pagecache.off": "Aus",
+    "pagecache.envNote": "Auf diesem Mac überschrieben durch PGRN_BUFFERED in der Umgebung der App:",
+    "hint.pagecache": "Nutzt freien Arbeitsspeicher als Zwischenspeicher für die Modelldatei — deutlich schneller (bis zu ~75 %), wenn viel Speicher frei ist. Slipstream gibt ihn wieder frei, wenn macOS der Speicher knapp wird, aber auf einem ausgelasteten Mac komprimiert das System andere Apps womöglich früher.",
+    "tip.pagecache": "Engine-Einstellung PGRN_BUFFERED: Die Experten der Modelldatei werden über den Datei-Cache von macOS gelesen statt an ihm vorbei. Gleiche Antworten. Gemessen auf einem M3 Pro (36 GB, 4 GiB Cache): Groot 13,6 → 24,1 tok/s, Qwen3.6 10,3 → 17,0 tok/s. Der Preis: Solange der Datei-Cache Speicher belegt, komprimiert macOS andere Apps womöglich früher. Wird der Speicher knapp (macOS meldet Speicherdruck, lagert viel aus oder komprimiert schnell oder immer mehr), hört die Engine auf, den Cache zu nutzen, gibt ihn innerhalb etwa einer Sekunde zurück und nutzt ihn nach 30 s Ruhe wieder. Auto (empfohlen) schaltet es beim Start nur ein, wenn der freie Speicher das Modell, seinen Cache und die ganze Modelldatei plus 4 GiB Reserve fasst. An: immer, wenn das Modell streamt (nicht, wenn sein Cache schon die ganze Datei fasst); liegt die Modelldatei auf einer externen Platte, behält An den Datei-Cache auch unter Speicherdruck, wie der alte Schalter. Aus: nie.",
     "hint.layermajor": "Liest einen langen Prompt etwa ein Drittel schneller, mit denselben Antworten. In unserem Test dauerte der erste 40.000-Token-Prompt eines Coding-Agenten 137 s statt 190 s. Nur aktiv, wenn das Modell von der SSD streamt. Ein langer Prompt lässt sich jederzeit abbrechen, und der Fortschritt wird beim Lesen angezeigt. Standardmäßig an.",
     "tip.layermajor": "Engine-Einstellung PGRN_LAYER_MAJOR=1 (Layer-Major-Prefill): Jeder Experte wird pro langem Prompt einmal von der SSD gelesen statt einmal pro Batch. Logischer Batch so groß wie der Kontext (max. 40.960 Tokens), Ubatch 2048. Die Ausgabe ist mit und ohne bitgleich.",
     "tip.lookahead": "Engine-Einstellung PGRN_LOOKAHEAD. Anders als Predictive Prefetch, das gemeinsam feuernde Experten über die Zeit lernt, sagt Lookahead die Experten des nächsten Layers aus dem aktuellen voraus. Die Ausgabe ist mit und ohne identisch.",
@@ -2645,8 +2649,8 @@ function pgrnLayerMajorFromUi() {
 }
 function syncNextEngineUi() { /* both options are plain toggles now */ }
 // "Use free memory to speed up the model" (page cache): auto | on | off, default auto.
-// Migration: the old Advanced checkbox "buffered reads" was never stored here; a start config
-// that still carries pgrn_buffered=true is mapped to "on" by main.rs (page_cache_mode).
+// Migration: no saved value -> Auto. The old Advanced checkbox "buffered reads" was never stored
+// here, and main.rs ignores a stale pgrn_buffered=true in an old start config (page_cache_mode).
 const PAGE_CACHE_KEY = "slipstream.pgrn.pagecache";
 const PAGE_CACHE_MODES = ["auto", "on", "off"];
 function pageCachePreference() {
@@ -2659,7 +2663,17 @@ function pageCacheFromUi() {
   const v = el ? el.value : pageCachePreference();
   return PAGE_CACHE_MODES.includes(v) ? v : "auto";
 }
+// An exported PGRN_BUFFERED overrides the setting for window starts (main.rs
+// page_cache_effective, logged to the engine log); say so under the setting.
+function updatePageCacheEnvNote() {
+  const note = $("pageCacheEnvNote");
+  if (!note) return;
+  const v = state.def && typeof state.def.pgrn_buffered_env === "string" ? state.def.pgrn_buffered_env : null;
+  note.hidden = v === null;
+  if ($("pageCacheEnvVal")) $("pageCacheEnvVal").textContent = v === null ? "" : `PGRN_BUFFERED=${v}`;
+}
 function wirePageCacheSetting() {
+  updatePageCacheEnvNote();
   const el = $("pageCacheMode");
   if (!el) return;
   el.value = pageCachePreference();
@@ -6332,6 +6346,7 @@ function initMacs() {
 // ---- boot ------------------------------------------------------------------
 async function boot() {
   try { state.def = await invoke("defaults"); } catch {}
+  updatePageCacheEnvNote();
   // One primary Models folder; sync MLX to <root>/mlx unless Advanced override.
   applyModelsRoot(defaultModelsRoot());
   ensureMlxCatalogDirs();
