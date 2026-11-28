@@ -292,7 +292,7 @@
       <p>Decode is ~78–92% fetch-bound. Every mechanism below exists to keep the Mac responsive and hide that fetch behind compute.</p>
     </div>
     <div class="grid g3">
-      <div class="card rv"><span class="k">pread + F_NOCACHE</span><h3>SSD expert streaming</h3><p>A binary sidecar (PGRN) holds the stacked experts. Reads bypass the OS page cache, so it never balloons and fights the RAM budget.</p></div>
+      <div class="card rv"><span class="k">pread + F_NOCACHE</span><h3>SSD expert streaming</h3><p>A binary sidecar (PGRN) holds the stacked experts. Reads bypass the OS page cache by default, so it never balloons and fights the RAM budget. With memory to spare, "Use free memory to speed up the model" keeps the file cached (+65–77 % speed, measured) and hands the memory back the moment macOS needs it.</p></div>
       <div class="card rv"><span class="k">CLOCK-LRU-K</span><h3>Layer-partitioned arena</h3><p>One bounded cache tier per layer. Cross-layer eviction is impossible by construction, so streaming behaviour stays predictable.</p></div>
       <div class="card rv"><span class="k">admission gate</span><h3>Memory-health guard</h3><p>The engine refuses a cache that would push the Mac into swap. "The Mac stays usable" is a hard invariant, not a hope.</p></div>
       <div class="card rv"><span class="k">MTP · DFlash</span><h3>Speculative decoding</h3><p>Drafts several tokens per target pass: MTP for Qwen, a DFlash draft model for Laguna. Each draft amortizes the expert fetches behind it.</p></div>

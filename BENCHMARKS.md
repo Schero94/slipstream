@@ -328,6 +328,27 @@ date in the system prompt changes (once a day) the first new conversation costs 
 - Cache policy for small caches (app sets `PGRN_EVICT=decay` below 0.45 × sidecar size): decode
   4 GiB 9.71 → 9.93 tok/s, 6 GiB 12.14 → 12.57, 8 GiB +1 %, 10–14 GiB neutral; same output.
 
+## Free memory as a file cache, and a 3.5× faster model start (2026-11-28)
+
+What you notice: with "Use free memory to speed up the model" on, answers come out much faster when the Mac
+has memory to spare, and every model starts in seconds instead of half a minute or a minute.
+
+Cold start every time (the model file evicted from memory first), M3 Pro 36 GB, expert cache 4 GiB, app
+settings, two runs each, identical answers in every run, 0 MB swap:
+
+| Model | Normal reads | Using free memory | Model start, before → after |
+|---|---:|---:|---:|
+| Groot-19B-A3B | 13.6 tok/s | 24.1 tok/s (+77 %) | 30–36 s → 9 s |
+| Qwen3.6-35B-A3B | 10.3 tok/s | 17.0 tok/s (+65 %) | 57 s → 16 s |
+
+- "Using free memory" = the expert file stays in macOS's file cache (`PGRN_BUFFERED`). When another app needs
+  memory, the engine gives it back within about a second and runs at normal speed until things are calm again.
+- Limit, shown honestly: in a test that squeezes memory until macOS warns, giving the memory back worked every
+  time, but swap at the warning was not clearly lower than with normal reads. So "Auto" only turns it on when
+  the whole expert file fits in free memory plus 4 GiB; "On" is the manual choice. Details: bench/RESULTS.md.
+- The faster start comes from reading the model file in larger blocks for its identity check (8 MiB instead
+  of 64 KiB); it applies to every start.
+
 ## What did *not* work (recorded honestly)
 
 - **OS page-cache instead of our bounded arena** — ~75 % faster, but 1000+ swapouts: it breaks "the Mac stays usable." Rejected.

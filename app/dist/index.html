@@ -868,6 +868,18 @@
                     <label class="chk" for="pgrnLayerMajor"><input type="checkbox" id="pgrnLayerMajor" checked aria-describedby="pgrnLayerMajorHint" /> <span data-i18n="adv.layermajor">Fast prompt reading</span> <span class="tag tag-lossless" data-i18n="adv.lossless">lossless</span> <span class="info" data-i18n-tip="tip.layermajor">ⓘ</span></label>
                     <p class="hint" id="pgrnLayerMajorHint" data-i18n="hint.layermajor">Reads a long prompt about a third faster, with the same answers.</p>
                   </div>
+                  <!-- Page cache ("Use free memory to speed up the model"): cfg.pgrn_page_cache = auto|on|off.
+                       main.rs decides Auto at Start (page_cache_env) and sets PGRN_BUFFERED=auto|1; the engine
+                       hands the memory back under pressure (F_NOCACHE + drop). Lossless (RESULTS 2026-11-28). -->
+                  <div class="adv-opt ctrl" id="pageCacheCtrl">
+                    <div class="ctrl-head"><label for="pageCacheMode"><span data-i18n="adv.pagecache">Use free memory to speed up the model</span> <span class="tag tag-lossless" data-i18n="adv.lossless">lossless</span> <span class="info" data-i18n-tip="tip.pagecache">ⓘ</span></label></div>
+                    <select id="pageCacheMode" aria-describedby="pageCacheHint">
+                      <option value="auto" selected data-i18n="pagecache.auto">Auto (recommended)</option>
+                      <option value="on" data-i18n="pagecache.on">On</option>
+                      <option value="off" data-i18n="pagecache.off">Off</option>
+                    </select>
+                    <p class="hint" id="pageCacheHint" data-i18n="hint.pagecache">Uses free memory as a cache for the model file — up to ~75 % faster when memory is free; hands the memory back when your Mac needs it.</p>
+                  </div>
                   <!-- superseded by lookahead prefetch (old co-activation prefetch measured -8 %, bench/RESULTS.md); kept hidden for the id contract --><label class="chk" hidden><input type="checkbox" id="onlinePredict" /> <span data-i18n="adv.predict">Predictive Prefetch (experimentell)</span> <span class="info" data-i18n-tip="tip.predict">ⓘ</span></label>
                 </div>
               </div>
@@ -988,7 +1000,6 @@
                 <input type="text" id="pMirror" spellcheck="false" data-i18n-ph="adv.mirrorPh" />
                 <div class="adv-warn" data-i18n="adv.mirrorWarn">⚠ Nur bei zwei gleich schnellen SSDs (2× NVMe oder TB4). Auf intern + langsamer USB ist es langsamer — dann leer lassen.</div>
               </div>
-              <label class="chk"><input type="checkbox" id="bufferedReads" /> <span data-i18n="adv.buffered">gepufferte Reads (Nicht-NVMe-Laufwerke)</span></label>
               <div id="pathOverridesAdvanced">
                 <div class="ctrl stack-gap" id="mlxDirWrap" hidden>
                   <div class="ctrl-head"><label for="pMlx"><span data-i18n="lbl.mlxDir">MLX directory (override)</span></label></div>

@@ -66,6 +66,16 @@ Never edit files while a build is compiling them (it produces mixed binaries).
   attention layer computes Q/attention only for the output rows, padded to ≥ 64 rows so the flash-attention
   kernel class matches the uncropped graph; bitwise identical at real shapes, −4.8 s at 39k).
   `PGRN_CROP_Q_MIN_ROWS=<n>` is a diagnostic override of the 64 (1 = the old unpadded crop, not bitwise).
+- `PGRN_BUFFERED=auto|1|0` — page cache for the PGRN (`src/peregrine_pagecache.c`). Unset/0/off = F_NOCACHE
+  (default engine behaviour). `1` = buffered expert reads from the start, `auto` = same but only if memory
+  pressure is normal at the first open; both with a runtime pressure fallback: a 1 s monitor sets F_NOCACHE on
+  every PGRN fd and drops the file's cached pages (mmap + msync(MS_INVALIDATE), unprivileged) on pressure warn,
+  any swap-out, compressor +1 GiB in 10 s (after a 30 s load grace) or +3 GiB since start; back to buffered after
+  30 s calm (backoff ×2 per flap, max ×8). Lossless (reads only). Tunables `PGRN_BUFFERED_FALLBACK=0` (no
+  fallback = the 2026-11-28 experiment arm), `_POLL_MS`, `_RESTORE_S`, `_COMPRESS_MB`, `_CREEP_MB`. State in
+  `/metrics` (`llamacpp:pgrn_buffered_active`, `pgrn_buffered_yields`); transitions logged once as
+  `[PGRN] page cache: …`. The app sends it from the setting "Use free memory to speed up the model"
+  (`page_cache_env` in main.rs). Cold-measure with `bench/fetchwall/pagecache/evict.py` (uses `fdrop`).
 - `PGRN_STEER=<bonus>` — cache-steered routing (Cache-Prior arXiv 2412.00099 / CECAR
   2611.20119 / PSR 2610.34721): bonus on resident experts' *selection* probability,
   mask snapshotted at ubatch start (deterministic); mixing weights stay unbiased. Lossy.
@@ -115,7 +125,9 @@ the current state, understandable for a non-expert. A change is not done until t
 - Measure freshly converted/downloaded models COLD: pages written by pgrn-convert stay in macOS's
   file cache and F_NOCACHE reads are served from them (2026-11-28: Groot 17.6 tok/s warm vs ~14
   cold, published wrong). Before measuring, evict by reading > free-RAM of other files (no sudo),
-  and confirm with a second cold run.
+  and confirm with a second cold run. Filler reads alone can fail (2026-11-28: Groot GGUF still 22.7 %
+  resident after 94 GiB read — macOS recycles read-once pages first): `evict.py` now drops the targets
+  first with `fdrop` (mmap + msync(MS_INVALIDATE), no sudo) and checks with `fincore`.
 - Never touch system-wide settings from tests (2026-11-28: an mDNS test announced under the system
   host name, macOS treated it as a conflict and renamed the Mac's LocalHostName to "...-2").
   mDNS announcements use `slipstream-<fp>.local.`; anything needing sudo or changing system state

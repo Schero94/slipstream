@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -122,28 +123,35 @@ int pgr_sha256_bytes(const void * data, size_t size, char out_hex[65]) {
     return 0;
 }
 
+/* Large reads: with F_NOCACHE there is no kernel read-ahead, so the block size alone sets
+ * the queue depth the SSD sees. 64 KiB reads ran at ~0.4-0.85 GB/s on a cold 11 GB GGUF,
+ * 8 MiB at 1.7-1.9 GB/s (bench/RESULTS.md 2026-11-28, hashread.py). */
+#define PGR_SHA256_FILE_BLOCK ((size_t)8 << 20)
+
 int pgr_sha256_file(const char * path, char out_hex[65]) {
     if (!path || !out_hex) return -1;
     int fd = open(path, O_RDONLY); if (fd < 0) return -1;
     pgr_io_hint_sequential(fd);   /* one pass front to back, then discard */
+    unsigned char * buffer = (unsigned char *)malloc(PGR_SHA256_FILE_BLOCK);
+    if (!buffer) { close(fd); return -1; }
 #if defined(__APPLE__)
     CC_SHA256_CTX ctx;
-    if (CC_SHA256_Init(&ctx) != 1) { close(fd); return -1; }
+    if (CC_SHA256_Init(&ctx) != 1) { free(buffer); close(fd); return -1; }
 #else
     pgr_sha256_ctx ctx; pgr_sha256_init(&ctx);
 #endif
-    unsigned char buffer[65536];
     for (;;) {
-        ssize_t got = read(fd, buffer, sizeof(buffer));
+        ssize_t got = read(fd, buffer, PGR_SHA256_FILE_BLOCK);
         if (got < 0 && errno == EINTR) continue;
-        if (got < 0) { close(fd); return -1; }
+        if (got < 0) { free(buffer); close(fd); return -1; }
 #if defined(__APPLE__)
-        if (got > 0 && CC_SHA256_Update(&ctx, buffer, (CC_LONG) got) != 1) { close(fd); return -1; }
+        if (got > 0 && CC_SHA256_Update(&ctx, buffer, (CC_LONG) got) != 1) { free(buffer); close(fd); return -1; }
 #else
-        if (got > 0 && pgr_sha256_update(&ctx, buffer, (size_t)got) != 0) { close(fd); return -1; }
+        if (got > 0 && pgr_sha256_update(&ctx, buffer, (size_t)got) != 0) { free(buffer); close(fd); return -1; }
 #endif
         if (got == 0) break;
     }
+    free(buffer);
     close(fd);
 #if defined(__APPLE__)
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];

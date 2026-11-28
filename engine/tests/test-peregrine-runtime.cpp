@@ -1,10 +1,15 @@
 #include "../src/peregrine_runtime.h"
 #include "../src/peregrine_compact.h"
+#include "../src/peregrine_pagecache.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <cstdlib>
 #include <unistd.h>
 #include <vector>
 
@@ -24,7 +29,7 @@ static void put32(unsigned char * p, uint32_t v) { for (int i = 0; i < 4; ++i) p
 static void put64(unsigned char * p, uint64_t v) { for (int i = 0; i < 8; ++i) p[i] = (unsigned char)(v >> (8 * i)); }
 static void put_float(unsigned char * p, float value) { uint32_t bits = 0; std::memcpy(&bits, &value, sizeof(bits)); put32(p, bits); }
 
-static std::string fixture() {
+static std::string fixture(bool pattern = false) {
     const std::string json = std::string("{\"metadata\":{\"model_sha256\":\"") + SHA +
         "\",\"geometry\":{\"layers_with_experts\":2,\"experts_per_layer\":3},"
         "\"tensor_directory\":[[0,12,1024,12,1024,12,2048],[1,12,1024,12,1024,12,2048]]},"
@@ -34,7 +39,8 @@ static std::string fixture() {
     put32(bytes.data() + 12, (uint32_t)json.size()); std::memcpy(bytes.data() + 16, json.data(), json.size());
     for (size_t expert = 0; expert < COUNT; ++expert) {
         unsigned char * blob = bytes.data() + (expert + 1) * ALIGN;
-        std::memset(blob, (int)(expert + 1), REC);
+        if (pattern) for (size_t i = 0; i < REC; ++i) blob[i] = (unsigned char)((i * 131u + expert * 977u + (i >> 7)) & 0xff);
+        else std::memset(blob, (int)(expert + 1), REC);
         unsigned char * ref = bytes.data() + DIR_OFF + expert * DIR_REC;
         put16(ref, (uint16_t)(expert / 3)); put16(ref + 2, (uint16_t)(expert % 3)); ref[4] = 1; ref[5] = 0;
         put_float(ref + 6, expert == 0 ? 1.0f : 0.0f);
@@ -66,6 +72,124 @@ static std::string coupling_fixture() {
     char path[] = "/tmp/pgr_cpl_XXXXXX"; int fd = mkstemp(path); if (fd < 0) return {};
     size_t done = 0; while (done < b.size()) { ssize_t n = write(fd, b.data() + done, b.size() - done); if (n <= 0) break; done += (size_t)n; }
     close(fd); return done == b.size() ? path : std::string();
+}
+
+// Resident pages of a file in the page cache (mincore on a fresh mapping; touches nothing).
+static double resident_fraction(const std::string & path) {
+    int fd = open(path.c_str(), O_RDONLY); if (fd < 0) return -1.0;
+    struct stat st; if (fstat(fd, &st) != 0) { close(fd); return -1.0; }
+    void * p = mmap(nullptr, (size_t) st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+    close(fd); if (p == MAP_FAILED) return -1.0;
+    const size_t page = (size_t) getpagesize(), n = ((size_t) st.st_size + page - 1) / page;
+    std::vector<char> vec(n); size_t res = 0;
+    if (mincore(p, (size_t) st.st_size, vec.data()) == 0) for (char c : vec) res += (c & 1) ? 1 : 0;
+    munmap(p, (size_t) st.st_size);
+    return (double) res / (double) n;
+}
+
+// A decode-like access sequence over both layers with a cache too small to hold them, so
+// most steps are SSD reads. Returns every byte handed out, in order. flip_at >= 0 switches
+// the PGRN fds to F_NOCACHE (and drops the cached pages) at that step, back at flip_back.
+static int run_sequence(const std::string & path, int flip_at, int flip_back, std::vector<unsigned char> & out,
+                        const std::string & check_path) {
+    pgr_runtime_params p{}; p.pgrn_path = path.c_str(); p.model_sha256 = SHA; p.clox_k = 4;
+    p.admission = {36 * GiB, 30 * GiB, 1, 10 * GiB, 6 * GiB, 2 * GiB, 2 * GiB, 0, 9 * GiB, 4 * REC, 0};
+    pgr_admission_plan plan{}; char error[192] = {};
+    pgr_runtime * rt = pgr_runtime_new(&p, &plan, error, sizeof(error));
+    if (!rt) { std::printf("runtime: %s\n", error); return 1; }
+    for (int step = 0; step < 48; ++step) {
+        if (step == flip_at) {
+            if (pgr_pc_set_active(0, 1, "test flip") < 1) { std::printf("no tracked fd\n"); return 1; }
+            if (pgr_pc_active() != 0) return 1;
+            // the drop must really empty the cache for this file (unprivileged msync)
+            if (resident_fraction(check_path) > 0.01) { std::printf("not dropped: %.2f\n", resident_fraction(check_path)); return 1; }
+        }
+        if (step == flip_back) { pgr_pc_set_active(1, 0, "test flip back"); if (pgr_pc_active() != 1) return 1; }
+        const void * data = nullptr; size_t size = 0; int hit = -1;
+        const int layer = (step / 3) % 2, expert = (step * 7 + step / 5) % 3;
+        if (pgr_runtime_get(rt, layer, expert, &data, &size, &hit) != PGR_STREAM_OK || size != REC) return 1;
+        const unsigned char * b = (const unsigned char *) data;
+        out.insert(out.end(), b, b + size);
+    }
+    pgr_runtime_free(rt);
+    return 0;
+}
+
+static int test_pagecache() {
+    // ---- policy (pure) ----
+    pgr_pc_policy pol; const char * why = nullptr; const uint64_t pg = 16384, GIBP = (1ull << 30) / pg;
+    pgr_pc_policy_init(&pol, 1, 30.0, 1ull << 30, 100ull << 30, pg);   // creep bound out of the way
+    pgr_pc_sample s{0.0, 1, 100 * GIBP / 10, 5};
+    CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    s.t = 3; s.compressor += GIBP * 2;                       // load burst inside the 30 s grace
+    CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.active == 1);
+    s.t = 31; s.compressor += GIBP / 10;                     // 0.1 GiB: background
+    CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.active == 1);
+    s.t = 32; s.level = 2;                                   // warn -> yield
+    CHECK(pgr_pc_policy_step(&pol, &s, &why) == -1 && pol.active == 0 && std::strstr(why, "warn"));
+    s.t = 33; s.level = 1;                                   // calm starts
+    CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    s.t = 50; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    s.t = 63; CHECK(pgr_pc_policy_step(&pol, &s, &why) == +1 && pol.active == 1);   // 30 s calm
+    // compressor +1 GiB within 10 s yields before any warn (external squeeze)
+    s.t = 64; s.compressor += GIBP / 2; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    s.t = 67; s.compressor += GIBP / 2; CHECK(pgr_pc_policy_step(&pol, &s, &why) == -1 && std::strstr(why, "compress"));
+    CHECK(pol.backoff == 1);                                 // yielded 4 s after a restore
+    // still growing -> not calm; backoff doubles the wait to 60 s
+    s.t = 70; s.compressor += GIBP / 3; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.calm_since < 0);
+    s.t = 81; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);      // window forgot the growth: calm from here
+    s.t = 120; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);     // 39 s < 60 s
+    s.t = 141; CHECK(pgr_pc_policy_step(&pol, &s, &why) == +1);
+    // slow growth (0.6 GiB per 10 s) does not yield; a shrinking compressor never does
+    for (int i = 1; i <= 20; ++i) { s.t = 141 + i; s.compressor += GIBP * 6 / 100; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0); }
+    s.t = 170; s.compressor -= GIBP * 3; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    // any swap-out yields
+    s.t = 171; s.swapouts += 1; CHECK(pgr_pc_policy_step(&pol, &s, &why) == -1 && std::strstr(why, "swap"));
+    s.t = 172; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    // backoff 2 (yield within 10 min of a restore) -> 120 s calm needed
+    CHECK(pol.backoff == 2);
+    s.t = 291; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    s.t = 292; CHECK(pgr_pc_policy_step(&pol, &s, &why) == +1);
+    // backoff resets after 10 min active; critical yields
+    s.t = 900; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.backoff == 0);
+    s.t = 901; s.level = 4; CHECK(pgr_pc_policy_step(&pol, &s, &why) == -1 && std::strstr(why, "critical"));
+    // slow creep: +0.09 GiB/s never trips the 10 s window but trips the 3 GiB bound; staying
+    // calm is not enough to come back while the compressor stays up, only once it shrank
+    pgr_pc_policy_init(&pol, 1, 30.0, 1ull << 30, 3ull << 30, pg);
+    s = pgr_pc_sample{0.0, 1, 5 * GIBP, 0};
+    CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    int yielded_at = -1;
+    for (int i = 1; i <= 60 && yielded_at < 0; ++i) {
+        s.t = i; s.compressor += GIBP * 9 / 100;
+        const int d = pgr_pc_policy_step(&pol, &s, &why);
+        if (d == -1) { yielded_at = i; CHECK(std::strstr(why, "since start")); } else CHECK(d == 0);
+    }
+    CHECK(yielded_at == 34);                                 // 34 x 0.09 GiB >= 3 GiB
+    s.t = 200; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);
+    s.t = 300; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0 && pol.active == 0);   // still 3 GiB up
+    s.t = 301; s.compressor -= GIBP * 2; CHECK(pgr_pc_policy_step(&pol, &s, &why) == 0);  // 1 GiB up: calm
+    s.t = 331; CHECK(pgr_pc_policy_step(&pol, &s, &why) == +1);
+
+    // ---- runtime switch: outputs bitwise identical with a flip mid-decode ----
+    const std::string path = fixture(true); CHECK(!path.empty());
+    unsetenv("PGRN_BUFFERED"); pgr_pc_reload_env();
+    CHECK(pgr_pc_mode() == PGR_PC_OFF);
+    std::vector<unsigned char> ref, flipped, steady;
+    CHECK(run_sequence(path, -1, -1, ref, path) == 0);
+    CHECK(pgr_pc_active() == 0 && pgr_pc_tracked() == 0);    // off mode tracks nothing
+    setenv("PGRN_BUFFERED", "1", 1); setenv("PGRN_BUFFERED_FALLBACK", "0", 1); pgr_pc_reload_env();
+    CHECK(pgr_pc_mode() == PGR_PC_ON);
+    const uint64_t y0 = pgr_pc_yields();
+    CHECK(run_sequence(path, 16, 32, flipped, path) == 0);
+    CHECK(pgr_pc_yields() == y0 + 1);
+    CHECK(pgr_pc_tracked() == 0);                            // every fd untracked on close
+    CHECK(run_sequence(path, -1, -1, steady, path) == 0);    // buffered throughout
+    CHECK(ref.size() == 48 * REC && ref == flipped && ref == steady);
+    setenv("PGRN_BUFFERED", "auto", 1); pgr_pc_reload_env(); CHECK(pgr_pc_mode() == PGR_PC_AUTO);
+    setenv("PGRN_BUFFERED", "off", 1); pgr_pc_reload_env(); CHECK(pgr_pc_mode() == PGR_PC_OFF);
+    unsetenv("PGRN_BUFFERED"); unsetenv("PGRN_BUFFERED_FALLBACK"); pgr_pc_reload_env();
+    unlink(path.c_str());
+    return 0;
 }
 
 int main() {
@@ -252,6 +376,7 @@ int main() {
     CHECK(pgr_runtime_new(&p, &plan, error, sizeof(error)) == nullptr);
     CHECK(std::strstr(error, "HOT/WARM") != nullptr);
     unlink(path.c_str());
+    CHECK(test_pagecache() == 0);
     std::printf("PGR_RUNTIME_OK\n");
     return 0;
 }

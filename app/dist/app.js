@@ -1035,6 +1035,9 @@ const COCKPIT_I18N = {
     "adv.lossless": "lossless",
     "hint.lookahead": "Predicts which experts the next layers will route to and reads them from the SSD before they are needed. Output stays identical; a wrong guess costs some extra SSD reads.",
     "adv.layermajor": "Fast prompt reading", "adv.experimental": "experimental",
+    "adv.pagecache": "Use free memory to speed up the model", "pagecache.auto": "Auto (recommended)", "pagecache.on": "On", "pagecache.off": "Off",
+    "hint.pagecache": "Uses free memory as a cache for the model file — up to ~75 % faster when memory is free; hands the memory back when your Mac needs it.",
+    "tip.pagecache": "Engine setting PGRN_BUFFERED: the model file's experts are read through macOS's file cache instead of around it. Same answers. Measured on an M3 Pro (36 GB, 4 GiB cache): Groot 13.6 → 24.1 tok/s, Qwen3.6 10.3 → 17.0 tok/s. When another app needs memory (macOS starts compressing, swapping or reports pressure), the engine stops using the cache and hands it back within a second, and uses it again after 30 s of calm. Auto turns it on at Start only if the free memory holds the model, its cache and the whole model file plus 4 GiB to spare. On: always. Off: never.",
     "hint.layermajor": "Reads a long prompt about a third faster, with the same answers. In our test a coding agent's first 40,000-token prompt took 137 s instead of 190 s. Only used when the model streams from the SSD. You can stop a long prompt at any time, and the progress is shown while it is read. On by default.",
     "tip.layermajor": "Engine setting PGRN_LAYER_MAJOR=1 (layer-major prefill): each expert is read from the SSD once per long prompt instead of once per batch. Logical batch as large as the context (max 40,960 tokens), ubatch 2048. Output is bit-identical with it on or off.",
     "tip.lookahead": "Engine setting PGRN_LOOKAHEAD = layers ahead (default 2). Unlike predictive prefetch, which learns co-firing experts over time, lookahead predicts the next layer’s experts from the current one. Off by default.",
@@ -1071,6 +1074,9 @@ const COCKPIT_I18N = {
     "adv.lossless": "verlustfrei",
     "hint.lookahead": "Sagt voraus, welche Experten die nächsten Layer brauchen, und liest sie vorher von der SSD. Die Ausgabe bleibt identisch; ein falscher Tipp kostet zusätzliche SSD-Reads.",
     "adv.layermajor": "Schnelles Prompt-Lesen", "adv.experimental": "experimentell",
+    "adv.pagecache": "Freien Arbeitsspeicher nutzen, um das Modell zu beschleunigen", "pagecache.auto": "Auto (empfohlen)", "pagecache.on": "An", "pagecache.off": "Aus",
+    "hint.pagecache": "Nutzt freien Arbeitsspeicher als Zwischenspeicher für die Modelldatei — bis zu ~75 % schneller, wenn Speicher frei ist; gibt den Speicher zurück, sobald dein Mac ihn braucht.",
+    "tip.pagecache": "Engine-Einstellung PGRN_BUFFERED: Die Experten der Modelldatei werden über den Datei-Cache von macOS gelesen statt an ihm vorbei. Gleiche Antworten. Gemessen auf einem M3 Pro (36 GB, 4 GiB Cache): Groot 13,6 → 24,1 tok/s, Qwen3.6 10,3 → 17,0 tok/s. Braucht eine andere App Speicher (macOS beginnt zu komprimieren, auszulagern oder meldet Speicherdruck), hört die Engine auf, den Cache zu nutzen, gibt ihn innerhalb einer Sekunde zurück und nutzt ihn nach 30 s Ruhe wieder. Auto schaltet es beim Start nur ein, wenn der freie Speicher das Modell, seinen Cache und die ganze Modelldatei plus 4 GiB Reserve fasst. An: immer. Aus: nie.",
     "hint.layermajor": "Liest einen langen Prompt etwa ein Drittel schneller, mit denselben Antworten. In unserem Test dauerte der erste 40.000-Token-Prompt eines Coding-Agenten 137 s statt 190 s. Nur aktiv, wenn das Modell von der SSD streamt. Ein langer Prompt lässt sich jederzeit abbrechen, und der Fortschritt wird beim Lesen angezeigt. Standardmäßig an.",
     "tip.layermajor": "Engine-Einstellung PGRN_LAYER_MAJOR=1 (Layer-Major-Prefill): Jeder Experte wird pro langem Prompt einmal von der SSD gelesen statt einmal pro Batch. Logischer Batch so groß wie der Kontext (max. 40.960 Tokens), Ubatch 2048. Die Ausgabe ist mit und ohne bitgleich.",
     "tip.lookahead": "Engine-Einstellung PGRN_LOOKAHEAD = Layer voraus (Standard 2). Anders als Predictive Prefetch, das gemeinsam feuernde Experten über die Zeit lernt, sagt Lookahead die Experten des nächsten Layers aus dem aktuellen voraus. Standard aus.",
@@ -1144,6 +1150,9 @@ const JOURNEY_I18N = {
     "adv.steer": "Turbo (experimental)",
     "hint.lookahead": "Reads the experts the next layer is predicted to need before it asks for them. Measured lossless, 29–33 % faster decoding at 4–8 GiB cache. On by default.",
     "adv.layermajor": "Fast prompt reading", "adv.experimental": "experimental",
+    "adv.pagecache": "Use free memory to speed up the model", "pagecache.auto": "Auto (recommended)", "pagecache.on": "On", "pagecache.off": "Off",
+    "hint.pagecache": "Uses free memory as a cache for the model file — up to ~75 % faster when memory is free; hands the memory back when your Mac needs it.",
+    "tip.pagecache": "Engine setting PGRN_BUFFERED: the model file's experts are read through macOS's file cache instead of around it. Same answers. Measured on an M3 Pro (36 GB, 4 GiB cache): Groot 13.6 → 24.1 tok/s, Qwen3.6 10.3 → 17.0 tok/s. When another app needs memory (macOS starts compressing, swapping or reports pressure), the engine stops using the cache and hands it back within a second, and uses it again after 30 s of calm. Auto turns it on at Start only if the free memory holds the model, its cache and the whole model file plus 4 GiB to spare. On: always. Off: never.",
     "hint.layermajor": "Reads a long prompt about a third faster, with the same answers. In our test a coding agent's first 40,000-token prompt took 137 s instead of 190 s. Only used when the model streams from the SSD. You can stop a long prompt at any time, and the progress is shown while it is read. On by default.",
     "tip.layermajor": "Engine setting PGRN_LAYER_MAJOR=1 (layer-major prefill): each expert is read from the SSD once per long prompt instead of once per batch. Logical batch as large as the context (max 40,960 tokens), ubatch 2048. Output is bit-identical with it on or off.",
     "tip.lookahead": "Engine setting PGRN_LOOKAHEAD. Unlike predictive prefetch, which learns co-firing experts over time, lookahead predicts the next layer’s experts from the current one. Output is identical with it on or off.",
@@ -1209,6 +1218,9 @@ const JOURNEY_I18N = {
     "adv.steer": "Turbo (experimentell)",
     "hint.lookahead": "Liest die Experten, die der nächste Layer voraussichtlich braucht, bevor er sie anfragt. Gemessen verlustfrei, 29–33 % schnelleres Decoding bei 4–8 GiB Cache. Standardmäßig an.",
     "adv.layermajor": "Schnelles Prompt-Lesen", "adv.experimental": "experimentell",
+    "adv.pagecache": "Freien Arbeitsspeicher nutzen, um das Modell zu beschleunigen", "pagecache.auto": "Auto (empfohlen)", "pagecache.on": "An", "pagecache.off": "Aus",
+    "hint.pagecache": "Nutzt freien Arbeitsspeicher als Zwischenspeicher für die Modelldatei — bis zu ~75 % schneller, wenn Speicher frei ist; gibt den Speicher zurück, sobald dein Mac ihn braucht.",
+    "tip.pagecache": "Engine-Einstellung PGRN_BUFFERED: Die Experten der Modelldatei werden über den Datei-Cache von macOS gelesen statt an ihm vorbei. Gleiche Antworten. Gemessen auf einem M3 Pro (36 GB, 4 GiB Cache): Groot 13,6 → 24,1 tok/s, Qwen3.6 10,3 → 17,0 tok/s. Braucht eine andere App Speicher (macOS beginnt zu komprimieren, auszulagern oder meldet Speicherdruck), hört die Engine auf, den Cache zu nutzen, gibt ihn innerhalb einer Sekunde zurück und nutzt ihn nach 30 s Ruhe wieder. Auto schaltet es beim Start nur ein, wenn der freie Speicher das Modell, seinen Cache und die ganze Modelldatei plus 4 GiB Reserve fasst. An: immer. Aus: nie.",
     "hint.layermajor": "Liest einen langen Prompt etwa ein Drittel schneller, mit denselben Antworten. In unserem Test dauerte der erste 40.000-Token-Prompt eines Coding-Agenten 137 s statt 190 s. Nur aktiv, wenn das Modell von der SSD streamt. Ein langer Prompt lässt sich jederzeit abbrechen, und der Fortschritt wird beim Lesen angezeigt. Standardmäßig an.",
     "tip.layermajor": "Engine-Einstellung PGRN_LAYER_MAJOR=1 (Layer-Major-Prefill): Jeder Experte wird pro langem Prompt einmal von der SSD gelesen statt einmal pro Batch. Logischer Batch so groß wie der Kontext (max. 40.960 Tokens), Ubatch 2048. Die Ausgabe ist mit und ohne bitgleich.",
     "tip.lookahead": "Engine-Einstellung PGRN_LOOKAHEAD. Anders als Predictive Prefetch, das gemeinsam feuernde Experten über die Zeit lernt, sagt Lookahead die Experten des nächsten Layers aus dem aktuellen voraus. Die Ausgabe ist mit und ohne identisch.",
@@ -2632,6 +2644,27 @@ function pgrnLayerMajorFromUi() {
   return $("pgrnLayerMajor") ? $("pgrnLayerMajor").checked : layerMajorPreference();
 }
 function syncNextEngineUi() { /* both options are plain toggles now */ }
+// "Use free memory to speed up the model" (page cache): auto | on | off, default auto.
+// Migration: the old Advanced checkbox "buffered reads" was never stored here; a start config
+// that still carries pgrn_buffered=true is mapped to "on" by main.rs (page_cache_mode).
+const PAGE_CACHE_KEY = "slipstream.pgrn.pagecache";
+const PAGE_CACHE_MODES = ["auto", "on", "off"];
+function pageCachePreference() {
+  let v = null;
+  try { v = localStorage.getItem(PAGE_CACHE_KEY); } catch {}
+  return PAGE_CACHE_MODES.includes(v) ? v : "auto";
+}
+function pageCacheFromUi() {
+  const el = $("pageCacheMode");
+  const v = el ? el.value : pageCachePreference();
+  return PAGE_CACHE_MODES.includes(v) ? v : "auto";
+}
+function wirePageCacheSetting() {
+  const el = $("pageCacheMode");
+  if (!el) return;
+  el.value = pageCachePreference();
+  el.onchange = () => { try { localStorage.setItem(PAGE_CACHE_KEY, pageCacheFromUi()); } catch {} };
+}
 const NEXT_ENGINE_KEYS = { pgrnLookahead: "slipstream.pgrn.lookahead", pgrnSteer: "slipstream.pgrn.steer",
   pgrnLayerMajor: "slipstream.pgrn.layermajor" };
 // Only the toggle the user changed is stored, so an untouched toggle keeps following its default.
@@ -2649,6 +2682,7 @@ function wireNextEngineSettings() {
     if ($(id)) $(id).onchange = persistNextEngineSettings;
   });
   loadNextEngineSettings();
+  wirePageCacheSetting();
 }
 
 function applyBackendUi() {
@@ -2665,7 +2699,7 @@ function applyBackendUi() {
     if (el) el.hidden = prefMlx;
   });
   if ($("mlxLeverNote")) $("mlxLeverNote").hidden = !prefMlx;
-  ["cache", "io", "compactSlots", "grammarDraft", "pMirror", "bufferedReads", "onlinePredict",
+  ["cache", "io", "compactSlots", "grammarDraft", "pMirror", "pageCacheMode", "onlinePredict",
     "pgrnLookahead", "pgrnSteer", "pgrnLayerMajor"]
     .forEach((id) => {
       const el = $(id);
@@ -2739,7 +2773,8 @@ async function startServer() {
     spec_type: ($("specMtp") && !$("specMtp").checked) ? "none" : effectiveSpec(),
     draft_model: draft,
     pgrn_mirror: ($("pMirror") && $("pMirror").value.trim()) || "",
-    pgrn_buffered: !!($("bufferedReads") && $("bufferedReads").checked),
+    // auto | on | off -> main.rs page_cache_env -> PGRN_BUFFERED=auto|1 (or unset).
+    pgrn_page_cache: pageCacheFromUi(),
     pgrn_online: !!($("onlinePredict") && $("onlinePredict").checked),
     // Expert prefetch (1 = on, default) and Turbo (0.02 when on, default 0).
     // main.rs → PGRN_LOOKAHEAD / PGRN_STEER. See wireNextEngineSettings.
@@ -2878,7 +2913,7 @@ function engineSettingsSnapshot() {
   const v = (id) => { const el = $(id); return el ? (el.type === "checkbox" ? el.checked : el.value) : null; };
   return JSON.stringify({
     cache: v("cache"), ctx: v("ctx"), io: v("io"), mtp: v("specMtp"), compact: v("compactSlots"),
-    grammar: v("grammarDraft"), thinking: v("thinking"), buffered: v("bufferedReads"), online: v("onlinePredict"),
+    grammar: v("grammarDraft"), thinking: v("thinking"), pageCache: pageCacheFromUi(), online: v("onlinePredict"),
     lookahead: pgrnLookaheadFromUi(), steer: pgrnSteerFromUi(), layerMajor: pgrnLayerMajorFromUi(),
     backend: state.backend, model: state.model && state.model.id, quant: currentFile(),
   });

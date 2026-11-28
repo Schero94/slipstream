@@ -90,3 +90,156 @@
 21:31:57	groot-buffered-p1	req=10	decode_tps=23.29	rss_mb=6461	pgrn_cached=92.1
 21:32:05	groot-buffered-p1	req=11	decode_tps=23.71	rss_mb=6469	pgrn_cached=94.9
 21:32:12	groot-buffered-p1	req=12	decode_tps=23.37	rss_mb=6474	pgrn_cached=95.9
+# 20261128-215930 groot-buffered-p1 env=PGRN_EVICT=decay PGRN_BUFFERED=auto pgrn_cached=91.2%
+22:00:02	groot-buffered-p1	req=2	decode_tps=24.53	rss_mb=7143	pgrn_cached=91.4	pc_off=0	pc_on=0
+22:00:09	groot-buffered-p1	req=3	decode_tps=24.67	rss_mb=7273	pgrn_cached=92.8	pc_off=0	pc_on=0
+22:00:17	groot-buffered-p1	req=4	decode_tps=22.72	rss_mb=7276	pgrn_cached=93.0	pc_off=0	pc_on=0
+# hog start
+22:00:25	start	held_gib=0	pressure=1	swap_mb=1081	free_gib=8.65	file_gib=2.48	compr_gib=8.40	swapouts=912171	spawn_ms=4.5
+22:00:27	groot-buffered-p1	req=5	decode_tps=17.20	rss_mb=7405	pgrn_cached=0.0	pc_off=1	pc_on=0
+22:00:28	step	held_gib=1	pressure=1	swap_mb=1081	free_gib=7.52	file_gib=2.48	compr_gib=8.40	swapouts=912171	spawn_ms=3.7
+22:00:31	step	held_gib=2	pressure=1	swap_mb=1081	free_gib=6.45	file_gib=2.48	compr_gib=8.40	swapouts=912171	spawn_ms=3.3
+22:00:34	step	held_gib=3	pressure=1	swap_mb=1081	free_gib=5.43	file_gib=2.49	compr_gib=8.40	swapouts=912171	spawn_ms=4.1
+22:00:37	step	held_gib=4	pressure=1	swap_mb=1081	free_gib=4.43	file_gib=2.49	compr_gib=8.40	swapouts=912171	spawn_ms=3.6
+22:00:41	step	held_gib=5	pressure=1	swap_mb=1081	free_gib=3.43	file_gib=2.49	compr_gib=8.40	swapouts=912171	spawn_ms=3.7
+22:00:42	groot-buffered-p1	req=6	decode_tps=12.68	rss_mb=7535	pgrn_cached=0.0	pc_off=1	pc_on=0
+22:00:44	step	held_gib=6	pressure=1	swap_mb=1081	free_gib=2.36	file_gib=2.49	compr_gib=8.39	swapouts=912171	spawn_ms=3.7
+22:00:47	step	held_gib=7	pressure=1	swap_mb=1081	free_gib=1.35	file_gib=2.49	compr_gib=8.39	swapouts=912171	spawn_ms=3.4
+22:00:50	step	held_gib=8	pressure=1	swap_mb=1081	free_gib=0.35	file_gib=2.49	compr_gib=8.39	swapouts=912171	spawn_ms=3.3
+22:00:54	step	held_gib=9	pressure=2	swap_mb=1201	free_gib=0.13	file_gib=2.52	compr_gib=15.76	swapouts=919899	spawn_ms=4.1
+22:00:59	hold	held_gib=9	pressure=2	swap_mb=1201	free_gib=0.19	file_gib=2.53	compr_gib=15.69	swapouts=919899	spawn_ms=3.1
+22:00:59	groot-buffered-p1	req=7	decode_tps=11.93	rss_mb=6351	pgrn_cached=0.0	pc_off=1	pc_on=0
+22:01:04	hold	held_gib=9	pressure=2	swap_mb=1900	free_gib=0.53	file_gib=2.53	compr_gib=15.60	swapouts=964587	spawn_ms=3.7
+22:01:09	released	held_gib=0	pressure=2	swap_mb=1900	free_gib=0.64	file_gib=2.54	compr_gib=15.59	swapouts=964587	spawn_ms=3.4
+# hog end
+# engine: [PGRN] page cache: mode auto, buffered reads ON at start, pressure fallback on
+# engine: [PGRN] page cache: buffered reads OFF (macOS is swapping), 1 fds, cached PGRN pages dropped, 161 ms
+22:01:14	groot-buffered-p1	req=8	decode_tps=12.10	rss_mb=6626	pgrn_cached=0.0	pc_off=1	pc_on=0
+22:01:32	groot-buffered-p1	req=9	decode_tps=10.73	rss_mb=6658	pgrn_cached=0.0	pc_off=1	pc_on=0
+# 20261128-220246 groot-default-p1 env=PGRN_EVICT=decay pgrn_cached=0.0%
+22:03:38	groot-default-p1	req=2	decode_tps=13.44	rss_mb=7142	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:03:50	groot-default-p1	req=3	decode_tps=14.88	rss_mb=7272	pgrn_cached=0.0	pc_off=0	pc_on=0
+# hog start
+22:03:54	start	held_gib=0	pressure=1	swap_mb=1900	free_gib=0.08	file_gib=12.35	compr_gib=7.29	swapouts=964587	spawn_ms=3.7
+22:03:57	step	held_gib=1	pressure=1	swap_mb=1900	free_gib=0.09	file_gib=11.28	compr_gib=7.29	swapouts=964587	spawn_ms=3.3
+22:04:00	step	held_gib=2	pressure=1	swap_mb=1900	free_gib=0.13	file_gib=9.94	compr_gib=7.29	swapouts=964587	spawn_ms=3.8
+22:04:04	step	held_gib=3	pressure=1	swap_mb=1900	free_gib=0.17	file_gib=8.82	compr_gib=7.26	swapouts=964587	spawn_ms=3.8
+22:04:04	groot-default-p1	req=4	decode_tps=13.28	rss_mb=7401	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:04:07	step	held_gib=4	pressure=1	swap_mb=1900	free_gib=0.12	file_gib=7.87	compr_gib=7.26	swapouts=964587	spawn_ms=3.5
+22:04:10	step	held_gib=5	pressure=1	swap_mb=1900	free_gib=0.13	file_gib=6.91	compr_gib=7.25	swapouts=964587	spawn_ms=3.3
+22:04:13	step	held_gib=6	pressure=1	swap_mb=1900	free_gib=0.18	file_gib=5.95	compr_gib=7.25	swapouts=964587	spawn_ms=3.2
+22:04:16	step	held_gib=7	pressure=1	swap_mb=1900	free_gib=0.17	file_gib=5.05	compr_gib=7.25	swapouts=964587	spawn_ms=3.7
+22:04:19	groot-default-p1	req=5	decode_tps=12.76	rss_mb=7531	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:04:20	step	held_gib=8	pressure=1	swap_mb=1900	free_gib=0.09	file_gib=4.07	compr_gib=7.25	swapouts=964587	spawn_ms=3.8
+22:04:23	step	held_gib=9	pressure=1	swap_mb=1900	free_gib=0.09	file_gib=3.06	compr_gib=7.25	swapouts=964587	spawn_ms=3.3
+22:04:26	step	held_gib=10	pressure=1	swap_mb=1900	free_gib=0.09	file_gib=2.84	compr_gib=9.73	swapouts=964587	spawn_ms=4.1
+22:04:30	step	held_gib=11	pressure=2	swap_mb=1900	free_gib=0.09	file_gib=2.83	compr_gib=14.23	swapouts=964587	spawn_ms=4.0
+22:04:35	groot-default-p1	req=6	decode_tps=11.48	rss_mb=6165	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:04:35	hold	held_gib=11	pressure=2	swap_mb=1900	free_gib=0.08	file_gib=2.84	compr_gib=14.19	swapouts=964587	spawn_ms=6.2
+22:04:40	hold	held_gib=11	pressure=2	swap_mb=1900	free_gib=0.09	file_gib=2.84	compr_gib=13.91	swapouts=964587	spawn_ms=3.2
+22:04:45	released	held_gib=0	pressure=2	swap_mb=1900	free_gib=7.06	file_gib=2.84	compr_gib=12.49	swapouts=964587	spawn_ms=3.5
+# hog end
+22:04:49	groot-default-p1	req=7	decode_tps=13.18	rss_mb=6616	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:05:04	groot-default-p1	req=8	decode_tps=12.34	rss_mb=6689	pgrn_cached=0.0	pc_off=0	pc_on=0
+# 20261128-220621 qwen-default-p1 env=PGRN_EVICT=decay pgrn_cached=0.0%
+22:07:34	qwen-default-p1	req=2	decode_tps=9.13	rss_mb=8497	pgrn_cached=0.0	pc_off=0	pc_on=0
+# hog start
+22:07:44	start	held_gib=0	pressure=1	swap_mb=1900	free_gib=0.09	file_gib=11.33	compr_gib=7.86	swapouts=964587	spawn_ms=3.7
+22:07:47	step	held_gib=1	pressure=1	swap_mb=1900	free_gib=0.10	file_gib=10.26	compr_gib=7.86	swapouts=964587	spawn_ms=3.6
+22:07:51	step	held_gib=2	pressure=1	swap_mb=1900	free_gib=0.09	file_gib=9.26	compr_gib=7.86	swapouts=964587	spawn_ms=3.4
+22:07:52	qwen-default-p1	req=3	decode_tps=10.52	rss_mb=8627	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:07:54	step	held_gib=3	pressure=1	swap_mb=1900	free_gib=0.08	file_gib=8.20	compr_gib=7.86	swapouts=964587	spawn_ms=3.4
+22:07:57	step	held_gib=4	pressure=1	swap_mb=1900	free_gib=0.09	file_gib=7.13	compr_gib=7.86	swapouts=964587	spawn_ms=3.2
+22:08:00	step	held_gib=5	pressure=1	swap_mb=1900	free_gib=0.13	file_gib=5.80	compr_gib=7.86	swapouts=964587	spawn_ms=3.6
+22:08:03	step	held_gib=6	pressure=1	swap_mb=1900	free_gib=0.27	file_gib=4.61	compr_gib=7.83	swapouts=964587	spawn_ms=3.7
+22:08:06	step	held_gib=7	pressure=1	swap_mb=1900	free_gib=0.30	file_gib=3.76	compr_gib=7.83	swapouts=964587	spawn_ms=4.1
+22:08:10	step	held_gib=8	pressure=1	swap_mb=1900	free_gib=0.17	file_gib=2.98	compr_gib=7.83	swapouts=964587	spawn_ms=3.2
+22:08:09	qwen-default-p1	req=4	decode_tps=10.47	rss_mb=8757	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:08:14	step	held_gib=9	pressure=2	swap_mb=2215	free_gib=0.24	file_gib=2.82	compr_gib=14.91	swapouts=984751	spawn_ms=3.9
+22:08:19	hold	held_gib=9	pressure=2	swap_mb=2215	free_gib=0.21	file_gib=2.82	compr_gib=14.89	swapouts=984751	spawn_ms=3.6
+22:08:24	hold	held_gib=9	pressure=2	swap_mb=2215	free_gib=0.17	file_gib=2.83	compr_gib=14.88	swapouts=984751	spawn_ms=3.6
+22:08:27	qwen-default-p1	req=5	decode_tps=11.94	rss_mb=8700	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:08:29	released	held_gib=0	pressure=2	swap_mb=2215	free_gib=2.16	file_gib=2.85	compr_gib=12.84	swapouts=984751	spawn_ms=3.9
+# hog end
+22:08:47	qwen-default-p1	req=6	decode_tps=9.38	rss_mb=8829	pgrn_cached=0.0	pc_off=0	pc_on=0
+# 20261128-221008 qwen-buffered-p1 env=PGRN_EVICT=decay PGRN_BUFFERED=auto pgrn_cached=53.9%
+22:10:57	qwen-buffered-p1	req=2	decode_tps=14.60	rss_mb=8496	pgrn_cached=53.1	pc_off=0	pc_on=0
+22:11:09	qwen-buffered-p1	req=3	decode_tps=16.71	rss_mb=8626	pgrn_cached=51.4	pc_off=0	pc_on=0
+# hog start
+22:11:15	start	held_gib=0	pressure=1	swap_mb=2215	free_gib=0.08	file_gib=11.77	compr_gib=7.57	swapouts=984751	spawn_ms=4.9
+22:11:18	step	held_gib=1	pressure=1	swap_mb=2215	free_gib=0.09	file_gib=10.81	compr_gib=7.59	swapouts=984751	spawn_ms=3.8
+22:11:22	step	held_gib=2	pressure=1	swap_mb=2215	free_gib=4.66	file_gib=5.46	compr_gib=8.68	swapouts=984751	spawn_ms=3.2
+22:11:21	qwen-buffered-p1	req=4	decode_tps=15.35	rss_mb=8628	pgrn_cached=40.7	pc_off=1	pc_on=0
+22:11:25	step	held_gib=3	pressure=1	swap_mb=2215	free_gib=6.77	file_gib=2.19	compr_gib=8.61	swapouts=984751	spawn_ms=3.5
+22:11:28	step	held_gib=4	pressure=1	swap_mb=2215	free_gib=5.75	file_gib=2.19	compr_gib=8.61	swapouts=984751	spawn_ms=3.4
+22:11:31	step	held_gib=5	pressure=1	swap_mb=2215	free_gib=4.74	file_gib=2.19	compr_gib=8.61	swapouts=984751	spawn_ms=3.2
+22:11:34	step	held_gib=6	pressure=1	swap_mb=2215	free_gib=3.81	file_gib=2.19	compr_gib=8.61	swapouts=984751	spawn_ms=3.3
+22:11:37	step	held_gib=7	pressure=1	swap_mb=2215	free_gib=2.82	file_gib=2.19	compr_gib=8.60	swapouts=984751	spawn_ms=3.6
+22:11:39	qwen-buffered-p1	req=5	decode_tps=11.17	rss_mb=8758	pgrn_cached=0.0	pc_off=1	pc_on=0
+22:11:41	step	held_gib=8	pressure=1	swap_mb=2215	free_gib=1.74	file_gib=2.20	compr_gib=8.60	swapouts=984751	spawn_ms=3.4
+22:11:44	step	held_gib=9	pressure=1	swap_mb=2215	free_gib=0.66	file_gib=2.20	compr_gib=8.60	swapouts=984751	spawn_ms=3.4
+22:11:47	step	held_gib=10	pressure=1	swap_mb=2215	free_gib=0.08	file_gib=2.20	compr_gib=9.83	swapouts=984751	spawn_ms=4.1
+22:11:52	step	held_gib=11	pressure=2	swap_mb=2608	free_gib=0.12	file_gib=2.19	compr_gib=15.39	swapouts=1009923	spawn_ms=3.3
+22:11:57	hold	held_gib=11	pressure=2	swap_mb=2684	free_gib=0.12	file_gib=2.21	compr_gib=15.45	swapouts=1015987	spawn_ms=3.9
+22:12:00	qwen-buffered-p1	req=6	decode_tps=8.74	rss_mb=7507	pgrn_cached=0.0	pc_off=1	pc_on=0
+22:12:02	hold	held_gib=11	pressure=2	swap_mb=3984	free_gib=0.38	file_gib=2.25	compr_gib=15.00	swapouts=1098535	spawn_ms=3.3
+22:12:07	released	held_gib=0	pressure=2	swap_mb=3984	free_gib=0.62	file_gib=2.25	compr_gib=14.82	swapouts=1098535	spawn_ms=3.2
+# hog end
+# engine: [PGRN] page cache: mode auto, buffered reads ON at start, pressure fallback on
+# engine: [PGRN] page cache: buffered reads OFF (macOS is compressing other apps' memory), 1 fds, cached PGRN pages dropped, 339 ms
+22:12:21	qwen-buffered-p1	req=7	decode_tps=9.50	rss_mb=7805	pgrn_cached=0.0	pc_off=1	pc_on=0
+# 20261128-224433 groot-default-p1 env=PGRN_EVICT=decay pgrn_cached=0.0%
+22:45:26	groot-default-p1	req=2	decode_tps=12.78	rss_mb=7144	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:45:39	groot-default-p1	req=3	decode_tps=14.15	rss_mb=7274	pgrn_cached=0.0	pc_off=0	pc_on=0
+# hog start
+22:45:42	start	held_gib=0	pressure=1	swap_mb=3936	free_gib=0.08	file_gib=13.36	compr_gib=4.82	swapouts=1098535	spawn_ms=3.5
+22:45:45	step	held_gib=1	pressure=1	swap_mb=3936	free_gib=0.19	file_gib=12.26	compr_gib=4.82	swapouts=1098535	spawn_ms=3.1
+22:45:48	step	held_gib=2	pressure=1	swap_mb=3936	free_gib=0.19	file_gib=11.26	compr_gib=4.81	swapouts=1098535	spawn_ms=3.4
+22:45:51	step	held_gib=3	pressure=1	swap_mb=3936	free_gib=0.17	file_gib=10.26	compr_gib=4.81	swapouts=1098535	spawn_ms=3.6
+22:45:53	groot-default-p1	req=4	decode_tps=12.95	rss_mb=7404	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:45:55	step	held_gib=4	pressure=1	swap_mb=3936	free_gib=0.08	file_gib=9.23	compr_gib=4.80	swapouts=1098535	spawn_ms=3.6
+22:45:58	step	held_gib=5	pressure=1	swap_mb=3936	free_gib=0.10	file_gib=8.24	compr_gib=4.80	swapouts=1098535	spawn_ms=2.9
+22:46:01	step	held_gib=6	pressure=1	swap_mb=3936	free_gib=0.13	file_gib=6.87	compr_gib=4.80	swapouts=1098535	spawn_ms=3.5
+22:46:04	step	held_gib=7	pressure=1	swap_mb=3936	free_gib=0.20	file_gib=5.90	compr_gib=4.80	swapouts=1098535	spawn_ms=3.4
+22:46:07	step	held_gib=8	pressure=1	swap_mb=3936	free_gib=0.17	file_gib=5.01	compr_gib=4.80	swapouts=1098535	spawn_ms=3.6
+22:46:08	groot-default-p1	req=5	decode_tps=13.32	rss_mb=7533	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:46:10	step	held_gib=9	pressure=1	swap_mb=3936	free_gib=0.09	file_gib=4.02	compr_gib=4.80	swapouts=1098535	spawn_ms=3.5
+22:46:14	step	held_gib=10	pressure=1	swap_mb=3936	free_gib=0.14	file_gib=2.92	compr_gib=4.84	swapouts=1098535	spawn_ms=3.9
+22:46:19	step	held_gib=11	pressure=2	swap_mb=3936	free_gib=0.08	file_gib=2.92	compr_gib=15.14	swapouts=1098535	spawn_ms=3.7
+22:46:24	hold	held_gib=11	pressure=2	swap_mb=3936	free_gib=0.14	file_gib=2.92	compr_gib=15.05	swapouts=1098535	spawn_ms=3.8
+22:46:24	groot-default-p1	req=6	decode_tps=11.20	rss_mb=6164	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:46:29	released	held_gib=0	pressure=2	swap_mb=3936	free_gib=3.21	file_gib=2.92	compr_gib=12.51	swapouts=1098535	spawn_ms=3.4
+# hog end
+22:46:38	groot-default-p1	req=7	decode_tps=13.58	rss_mb=6616	pgrn_cached=0.0	pc_off=0	pc_on=0
+22:46:53	groot-default-p1	req=8	decode_tps=12.55	rss_mb=6689	pgrn_cached=0.0	pc_off=0	pc_on=0
+# 20261128-224808 groot-buffered-p1 env=PGRN_EVICT=decay PGRN_BUFFERED=auto pgrn_cached=91.2%
+22:48:39	groot-buffered-p1	req=2	decode_tps=24.96	rss_mb=7143	pgrn_cached=94.4	pc_off=0	pc_on=0
+22:48:47	groot-buffered-p1	req=3	decode_tps=25.21	rss_mb=7273	pgrn_cached=96.0	pc_off=0	pc_on=0
+22:48:54	groot-buffered-p1	req=4	decode_tps=23.47	rss_mb=7403	pgrn_cached=96.2	pc_off=0	pc_on=0
+22:49:02	groot-buffered-p1	req=5	decode_tps=24.12	rss_mb=7533	pgrn_cached=96.7	pc_off=0	pc_on=0
+# hog start
+22:49:03	start	held_gib=0	pressure=1	swap_mb=3936	free_gib=0.08	file_gib=14.37	compr_gib=5.61	swapouts=1098535	spawn_ms=6.2
+22:49:06	step	held_gib=1	pressure=1	swap_mb=3936	free_gib=0.16	file_gib=13.14	compr_gib=5.57	swapouts=1098535	spawn_ms=4.5
+22:49:09	step	held_gib=2	pressure=1	swap_mb=3936	free_gib=0.13	file_gib=12.21	compr_gib=5.57	swapouts=1098535	spawn_ms=4.1
+22:49:10	groot-buffered-p1	req=6	decode_tps=23.37	rss_mb=7662	pgrn_cached=92.9	pc_off=0	pc_on=0
+22:49:12	step	held_gib=3	pressure=1	swap_mb=3936	free_gib=0.12	file_gib=11.26	compr_gib=5.58	swapouts=1098535	spawn_ms=4.2
+22:49:15	step	held_gib=4	pressure=1	swap_mb=3936	free_gib=0.08	file_gib=10.32	compr_gib=6.02	swapouts=1098535	spawn_ms=3.9
+22:49:18	groot-buffered-p1	req=7	decode_tps=21.99	rss_mb=7663	pgrn_cached=0.0	pc_off=1	pc_on=0
+22:49:19	step	held_gib=5	pressure=1	swap_mb=3936	free_gib=7.01	file_gib=2.43	compr_gib=6.62	swapouts=1098535	spawn_ms=3.6
+22:49:22	step	held_gib=6	pressure=1	swap_mb=3936	free_gib=5.94	file_gib=2.43	compr_gib=6.61	swapouts=1098535	spawn_ms=3.6
+22:49:25	step	held_gib=7	pressure=1	swap_mb=3936	free_gib=4.91	file_gib=2.45	compr_gib=6.61	swapouts=1098535	spawn_ms=3.9
+22:49:28	step	held_gib=8	pressure=1	swap_mb=3936	free_gib=3.91	file_gib=2.45	compr_gib=6.61	swapouts=1098535	spawn_ms=4.2
+22:49:31	step	held_gib=9	pressure=1	swap_mb=3936	free_gib=2.91	file_gib=2.45	compr_gib=6.61	swapouts=1098535	spawn_ms=3.6
+22:49:34	groot-buffered-p1	req=8	decode_tps=11.61	rss_mb=7726	pgrn_cached=0.0	pc_off=1	pc_on=0
+22:49:34	step	held_gib=10	pressure=1	swap_mb=3936	free_gib=1.93	file_gib=2.44	compr_gib=6.61	swapouts=1098535	spawn_ms=3.9
+22:49:38	step	held_gib=11	pressure=1	swap_mb=3936	free_gib=0.92	file_gib=2.45	compr_gib=6.61	swapouts=1098535	spawn_ms=3.6
+22:49:41	step	held_gib=12	pressure=1	swap_mb=3936	free_gib=0.09	file_gib=2.44	compr_gib=7.76	swapouts=1098535	spawn_ms=4.2
+22:49:46	step	held_gib=13	pressure=2	swap_mb=4161	free_gib=0.17	file_gib=2.45	compr_gib=15.96	swapouts=1113403	spawn_ms=3.9
+22:49:49	groot-buffered-p1	req=9	decode_tps=11.76	rss_mb=6260	pgrn_cached=0.0	pc_off=1	pc_on=0
+22:49:51	hold	held_gib=13	pressure=2	swap_mb=4161	free_gib=0.09	file_gib=2.45	compr_gib=15.69	swapouts=1113403	spawn_ms=3.7
+22:49:56	released	held_gib=0	pressure=2	swap_mb=4161	free_gib=3.17	file_gib=2.46	compr_gib=12.52	swapouts=1113403	spawn_ms=3.6
+# hog end
+# engine: [PGRN] page cache: mode auto, buffered reads ON at start, pressure fallback on
+# engine: [PGRN] page cache: buffered reads OFF (macOS is compressing other apps' memory), 1 fds, cached PGRN pages dropped, 113 ms
+22:50:02	groot-buffered-p1	req=10	decode_tps=14.43	rss_mb=6577	pgrn_cached=0.0	pc_off=1	pc_on=0
+22:50:17	groot-buffered-p1	req=11	decode_tps=12.98	rss_mb=6583	pgrn_cached=0.0	pc_off=1	pc_on=0

@@ -5089,3 +5089,107 @@ are compressed. Not flipped. Proposed app policy (for the user to decide):
    set F_NOCACHE on its PGRN fds at runtime (stops refreshing the pages, so they age out and macOS can
    drop them instead of compressing other apps); back to buffered when normal again. Then re-run
    this pressure test and require "warn no earlier than default".
+
+## Page cache auto mode + pressure fallback (PGRN_BUFFERED=auto) + 8 MiB identity hash — 2026-11-28 (evening)
+
+Follow-up to "Page cache for the PGRN" above. Implemented: (1) engine `src/peregrine_pagecache.c` —
+`PGRN_BUFFERED=auto|1|0` with a runtime pressure fallback; (2) the load-time GGUF identity hash
+(`pgr_sha256_file`) reads 8 MiB blocks instead of 64 KiB (F_NOCACHE kept unless buffered); (3) app
+setting "Use free memory to speed up the model" Auto/On/Off.
+
+**Fallback (engine).** A 1 s monitor thread (started with the first tracked PGRN fd when the mode is
+on/auto) reads `kern.memorystatus_vm_pressure_level` and `host_statistics64` (compressor pages,
+swap-outs). It yields — `fcntl(F_NOCACHE, 1)` on every tracked PGRN fd, then drops the PGRN's clean
+pages with mmap + `msync(MS_INVALIDATE)` (unprivileged; verified: `fincore` 100 % → 0 %, the next read
+runs at SSD speed; 113–339 ms for 10–19 GB) — on: pressure ≠ normal · any swap-out · compressor
++1 GiB within 10 s (after a 30 s load grace) · compressor +3 GiB above its lowest size since start.
+Restores buffered reads after 30 s calm (backoff ×2 per flap within 10 min, max ×8). State in
+`/metrics` (`llamacpp:pgrn_buffered_active`, `llamacpp:pgrn_buffered_yields`), transitions logged once.
+Thresholds come from a probe (1 s vm_stat sampling during one cold session each, Groot 4 GiB, this
+binary's predecessor): buffered session — compressor grew ≤ 0.68 GiB in any 10 s (model load
+included), +1.56 GiB over the 60 s session; F_NOCACHE session — compressor +0.00 GiB. So the page
+cache does push ~1.5 GiB of other apps into the compressor on this (full, ~0 GiB free) Mac even
+without a squeeze; no swap. The +3 GiB creep bound caps that cost.
+
+**Eviction fix for the harness.** `evict.py` failed once: after 94 GiB of filler reads the Groot
+GGUF was still 22.7 % resident (macOS recycles read-once filler pages first). New
+`bench/fetchwall/pagecache/fdrop.c` (same msync trick, no sudo, no system setting) drops the targets
+first; every session below started at 0.0 % / 0.0 % (GGUF / PGRN, fincore).
+
+**Binary:** `llama.cpp-slipstream/build-static/bin/llama-server` built 21:57 (newer than every source;
+otool: system frameworks only). App regime as before (`session.sh`: compact slots, io 8, lookahead on,
+no MTP, ctx 4096, ub 2048, cache 4 GiB, `PGRN_EVICT=decay`), models from `~/Modelle`. Buffered arm =
+`PGRN_BUFFERED=auto` (what the app sends). Raw: `results/pagecache.tsv` (stamps 20261128-2214…2236),
+`results/pagecache_pressure.tsv` (stamps 215930, 220216, 220621, 221008, 224433, 224808),
+`results/pagecache_loadtime.tsv`.
+
+**1. Cold sessions (decode tok/s; steady = mean of requests 2–6; 2 interleaved reps).**
+
+| model, 4 GiB | arm | req 1 (cold) | steady | 512-tok req | load (start→healthy) | PGRN cached | swap Δ / swapouts | fallback yields |
+|---|---|---:|---:|---:|---:|---:|---|---:|
+| Groot-19B r1 | default | 14.01 | 13.62 | 12.60 | 10 s | 0 % | 0 / 0 | — |
+| Groot-19B r1 | auto | 23.29 | 23.85 | 23.14 | 7 s | (not logged) | 0 / 0 | 0 |
+| Groot-19B r2 | default | 13.41 | 13.50 | 12.81 | 9 s | 0 % | 0 / 0 | — |
+| Groot-19B r2 | auto | 23.58 | 24.41 | 23.08 | 7 s | | 0 / 0 | 0 |
+| Qwen3.6-35B r1 | default | 10.68 | 10.23 | 8.82 | 17 s | 0 % | 0 / 0 | — |
+| Qwen3.6-35B r1 | auto | 17.36 | 17.04 | 15.15 | 14 s | 52–61 % | 0 / 0 | 0 |
+| Qwen3.6-35B r2 | default | 10.75 | 10.46 | 9.28 | 18 s | 0 % | 0 / 0 | — |
+| Qwen3.6-35B r2 | auto | 17.33 | 17.01 | 14.94 | 14 s | 55–60 % | 0 / 0 | 0 |
+
+- **Groot +77 % (13.56 → 24.13 steady), Qwen3.6 +65 % (10.35 → 17.03)**; reps within 3 %. Qwen gained
+  more than on 28-11 (+48 %, 35–39 % cached) because more of its sidecar fit this time (52–61 %).
+- **Lossless:** all 7 output hashes identical across all 4 sessions per model (Groot 3a83d0323170 …,
+  Qwen 38b5b06864f1 …, same as before). 0 MB swap, 0 swapouts, pressure normal, **no fallback yield in
+  any normal session** (engine log: only the "mode auto, buffered reads ON at start" line).
+
+**2. Load time (8 MiB identity hash), cold, default mode (F_NOCACHE), old binary (pre-change copy) vs
+new, interleaved, 2 reps (`loadtime.sh`).**
+
+| model | old (64 KiB reads) | new (8 MiB reads) |
+|---|---:|---:|
+| Groot-19B (11.7 GB GGUF) | 36.0 / 29.7 s | 8.7 / 8.7 s |
+| Qwen3.6-35B (~23 GB GGUF) | 57.1 / 57.4 s | 15.8 / 15.8 s |
+
+Model start is **3.5–3.6× faster** without the page cache, lossless (same hash, same check); the
+default sessions above show it too (load 9–10 s / 17–18 s vs 31 s / 60 s on 28-11).
+
+**3. Pressure gate (server decoding; hog allocates incompressible memory 1 GiB / 3 s until pressure
+leaves normal, holds, releases).** "warn at" = hog GiB when the level first left 1.
+
+| run (order) | arm | yield (engine) | warn at | swap at the warn step | swap during hold | spawn /bin/ls | decode before → after yield |
+|---|---|---|---:|---:|---:|---:|---|
+| Groot A (auto first, hold 10 s) | auto | at hog start ("swapping") | 9 GiB | +120 MB | +699 MB | 3.1–4.5 ms | 22.7–24.7 → 11.9–12.7 |
+| Groot A | default | — | 11 GiB | 0 | 0 | 3.2–4.1 ms | 11.5–14.9 |
+| Qwen (default first, hold 10 s) | default | — | 9 GiB | +315 MB | 0 | 3.2–4.1 ms | 9.1–11.9 |
+| Qwen | auto | at hog 1–2 GiB ("compressing") | 11 GiB | +393 MB | +1376 MB | 3.2–4.9 ms | 14.6–16.7 → 8.7–11.2 |
+| Groot B (default first, hold 5 s) | default | — | 11 GiB | 0 | 0 | 2.9–3.9 ms | 11.2–14.2 |
+| Groot B | auto | at hog 4 GiB ("compressing") | 13 GiB | +225 MB | 0 | 3.6–6.2 ms | 22.0–25.2 → 11.6–14.4 |
+
+- The fallback works as designed: it yielded at the start of every squeeze (before any warn), dropped
+  the PGRN pages (file cache 10–14 → 2.2–2.5 GiB, free +5–7 GiB within one step) and decode fell to
+  the F_NOCACHE speed. Without the fallback (28-11) macOS kept 7–7.6 GiB of PGRN pages and compressed
+  other apps instead.
+- **Warn: in every model the second arm reached warn 2 GiB later than the first** (order effect: the
+  first squeeze pushes other apps to swap/compressor and leaves more room for the second). Order-matched:
+  auto first −2 GiB (Groot A), auto second +2 GiB (Qwen, Groot B). Versus 28-11 without fallback
+  (buffered first −4, second −1) that is +2–3 GiB better in both positions, and the order-balanced Groot
+  mean is 0 — but the strict per-run criterion "warn no earlier than default within 1 GiB" fails for
+  Groot A.
+- **Swap: larger in all 3 auto arms** (+120/+393/+225 MB at the warn step, +699/+1376 MB in the 10 s
+  holds) vs default 0/+315/0 and 0/0/0. Confounded: freeing the cache lets the hog grow 2 GiB further
+  before warn (11/13 vs 9/11 GiB), so the auto arms hold more incompressible memory at the moment they
+  hit warn; at equal hog size the auto arms were at normal pressure with 0 swap. The stop-at-warn
+  design cannot separate the two; a fixed-size squeeze (hog to the default arm's warn size in both arms)
+  would. Not run: this session already took system swap from 1.08 to 4.16 GB, and more squeezes would
+  only cost the user's Mac more swap.
+- Responsive throughout (`/bin/ls` spawn ≤ 6.2 ms), never critical.
+
+**Verdict.** Kept: the 8 MiB identity hash (3.5× faster model start, every run) and the engine
+fallback (lossless, yields early, 0 spurious yields). **Gate for a broad Auto: not passed** (one run
+warns 2 GiB earlier, raw swap at warn larger in all fallback arms; both plausibly test artefacts, but
+not shown otherwise). So the app ships **Auto = conservative full-fit rule**: PGRN_BUFFERED=auto only
+when free + inactive ≥ resident + cache + reserve (the `metal_memory_check` need) + 1.0 × PGRN size
++ 4 GiB, and only for streamed runs (cache < PGRN). On this 36 GB Mac that is ≥ 21.9 GiB free for
+Groot and ≥ 32.5 GiB for Qwen3.6 at 4 GiB cache — rarely true with other apps open, so most users get
+the win only with "On" (which now also hands memory back). Next: fixed-size squeeze test; if the auto
+arm's swap ≤ default at equal hog size, flip `PAGE_CACHE_AUTO_BROAD` (one constant in main.rs).

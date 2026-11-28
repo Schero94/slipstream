@@ -1756,7 +1756,7 @@ index 887352b26..198f3e7d8 100644
          self.add_bool(Keys.LLM.NORM_BEFORE_RESIDUAL.format(arch=self.arch), value)
  
 diff --git a/include/llama.h b/include/llama.h
-index 9cc17a82b..633a705fe 100644
+index 9cc17a82b..4f6e7dc82 100644
 --- a/include/llama.h
 +++ b/include/llama.h
 @@ -358,6 +358,20 @@ extern "C" {
@@ -1788,17 +1788,23 @@ index 9cc17a82b..633a705fe 100644
      };
  
      struct llama_sampler_seq_config {
-@@ -606,6 +621,9 @@ extern "C" {
+@@ -606,6 +621,15 @@ extern "C" {
      LLAMA_API int32_t llama_model_n_head_kv    (const struct llama_model * model);
      LLAMA_API int32_t llama_model_n_swa        (const struct llama_model * model);
  
 +    // Exact source GGUF identity admitted by the active PGRN runtime, or "".
 +    LLAMA_API const char * llama_model_pgrn_sha256(const struct llama_model * model);
 +
++    // PGRN page-cache state (PGRN_BUFFERED): -1 = mode off (F_NOCACHE), 0 = buffered mode
++    // but yielded to memory pressure (F_NOCACHE now), 1 = buffered reads active.
++    LLAMA_API int32_t  llama_pgrn_buffered_state(void);
++    // Number of buffered -> F_NOCACHE switches (pressure fallback) since start.
++    LLAMA_API uint64_t llama_pgrn_buffered_yields(void);
++
      // Get the model's RoPE frequency scaling factor
      LLAMA_API float llama_model_rope_freq_scale_train(const struct llama_model * model);
  
-@@ -1137,6 +1155,23 @@ extern "C" {
+@@ -1137,6 +1161,23 @@ extern "C" {
      // Set abort callback
      LLAMA_API void llama_set_abort_callback(struct llama_context * ctx, ggml_abort_callback abort_callback, void * abort_callback_data);
  
@@ -1822,7 +1828,7 @@ index 9cc17a82b..633a705fe 100644
      // Wait until all computations are finished
      // This is automatically done when using one of the functions below to obtain the computation results
      // and is not necessary to call it explicitly in most cases
-@@ -1580,6 +1615,16 @@ extern "C" {
+@@ -1580,6 +1621,16 @@ extern "C" {
                 const llama_token * trigger_tokens,
                              size_t num_trigger_tokens);
  
@@ -1839,7 +1845,7 @@ index 9cc17a82b..633a705fe 100644
  
      /// NOTE: Avoid using on the full vocabulary as searching for repeated tokens can become slow. For example, apply top-k or top-p sampling first.
      LLAMA_API struct llama_sampler * llama_sampler_init_penalties(
-@@ -1718,6 +1763,32 @@ extern "C" {
+@@ -1718,6 +1769,32 @@ extern "C" {
          int32_t n_reused;   // number of times a ggml compute graph had been reused
          int32_t n_reallocs_same; // number of graph reallocations during inference with an unchanged graph size
          int32_t n_reallocs_diff; // number of graph reallocations during inference with a changed graph size
@@ -1873,10 +1879,10 @@ index 9cc17a82b..633a705fe 100644
  
      struct llama_perf_sampler_data {
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 426c48741..d9efcb94d 100644
+index 426c48741..73946b2f9 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
-@@ -18,6 +18,21 @@ set(LLAMA_CORE_SOURCES
+@@ -18,6 +18,22 @@ set(LLAMA_CORE_SOURCES
      llama-cparams.cpp
      llama-grammar.cpp
      llama-graph.cpp
@@ -1894,11 +1900,12 @@ index 426c48741..d9efcb94d 100644
 +    peregrine_scratch.cpp
 +    peregrine_system_memory.c
 +    peregrine_sha256.c
++    peregrine_pagecache.c
 +    peregrine_observe.c
      llama-hparams.cpp
      llama-impl.cpp
      llama-io.cpp
-@@ -51,6 +66,12 @@ add_library(llama
+@@ -51,6 +67,12 @@ add_library(llama
              ${LLAMA_MODELS_SOURCES}
              )
  
@@ -1911,7 +1918,7 @@ index 426c48741..d9efcb94d 100644
  set_target_properties(llama PROPERTIES
      VERSION ${LLAMA_VERSION_BASE}
      SOVERSION ${LLAMA_VERSION_MAJOR}
-@@ -72,6 +93,12 @@ target_compile_features   (llama PRIVATE cxx_std_17) # don't bump
+@@ -72,6 +94,12 @@ target_compile_features   (llama PRIVATE cxx_std_17) # don't bump
  find_package(Threads REQUIRED)
  target_link_libraries(llama PUBLIC ggml PRIVATE Threads::Threads)
  
@@ -3717,14 +3724,15 @@ index 7a02ef1a9..a55749a14 100644
          add_kv(LLM_KV_ATTENTION_RELATIVE_LENGTH,     hparams.n_relative);
          add_kv(LLM_KV_ATTENTION_RELATIVE_EXTENT,     hparams.n_relative_extent);
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index f06ea2ec0..9fc9463c5 100644
+index f06ea2ec0..d40d6adfc 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -7,6 +7,11 @@
+@@ -7,6 +7,12 @@
  #include "llama-mmap.h"
  #include "llama-cparams.h"
  #include "llama-model-loader.h"
 +#include "peregrine_pgrn.h"
++#include "peregrine_pagecache.h"
 +#include "peregrine_compact.h"
 +#include "peregrine_runtime.h"
 +#include "peregrine_scratch.h"
@@ -3732,7 +3740,7 @@ index f06ea2ec0..9fc9463c5 100644
  
  #include "llama-kv-cache.h"
  #include "llama-kv-cache-iswa.h"
-@@ -28,6 +33,7 @@
+@@ -28,6 +34,7 @@
  #include <algorithm>
  #include <cassert>
  #include <cfloat>
@@ -3740,7 +3748,7 @@ index f06ea2ec0..9fc9463c5 100644
  #include <cstdint>
  #include <cstdlib>
  #include <cstring>
-@@ -1440,7 +1446,11 @@ static buft_list_t make_gpu_buft_list(ggml_backend_dev_t dev, llama_split_mode s
+@@ -1440,7 +1447,11 @@ static buft_list_t make_gpu_buft_list(ggml_backend_dev_t dev, llama_split_mode s
  
  struct llama_model::impl {
      impl() = default;
@@ -3753,7 +3761,7 @@ index f06ea2ec0..9fc9463c5 100644
  
      uint64_t n_elements = 0;
  
-@@ -1460,6 +1470,22 @@ struct llama_model::impl {
+@@ -1460,6 +1471,22 @@ struct llama_model::impl {
      // contexts where the model tensors metadata is stored as well as the corresponding buffers:
      std::vector<std::pair<ggml_context_ptr, std::vector<ggml_backend_buffer_ptr>>> ctxs_bufs;
  
@@ -3776,7 +3784,7 @@ index f06ea2ec0..9fc9463c5 100644
      buft_list_t cpu_buft_list;
      std::map<ggml_backend_dev_t, buft_list_t> gpu_buft_list;
  
-@@ -1987,12 +2013,188 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+@@ -1987,12 +2014,188 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
          can_prefetch.insert(per_layer_tok_embd);
      }
  
@@ -3965,7 +3973,7 @@ index f06ea2ec0..9fc9463c5 100644
  
      load_prec_policy(ml);
  
-@@ -2914,6 +3116,228 @@ bool llama_model::has_tensor_overrides() const {
+@@ -2914,6 +3117,228 @@ bool llama_model::has_tensor_overrides() const {
      return pimpl->has_tensor_overrides;
  }
  
@@ -4194,7 +4202,7 @@ index f06ea2ec0..9fc9463c5 100644
  const ggml_tensor * llama_model::get_tensor(const char * name) const {
      auto it = std::find_if(tensors_by_name.begin(), tensors_by_name.end(),
              [name](const std::pair<std::string, ggml_tensor *> & it) {
-@@ -3638,12 +4062,24 @@ llama_model_params llama_model_default_params() {
+@@ -3638,12 +4063,24 @@ llama_model_params llama_model_default_params() {
          /*.progress_callback           =*/ nullptr,
          /*.progress_callback_user_data =*/ nullptr,
          /*.kv_overrides                =*/ nullptr,
@@ -4219,12 +4227,20 @@ index f06ea2ec0..9fc9463c5 100644
      };
  
      return result;
-@@ -4114,6 +4550,10 @@ int32_t llama_model_n_expert(const struct llama_model * model) {
+@@ -4114,6 +4551,18 @@ int32_t llama_model_n_expert(const struct llama_model * model) {
      return model->hparams.n_expert;
  }
  
 +const char * llama_model_pgrn_sha256(const struct llama_model * model) {
 +    return model ? model->pgrn_model_sha256() : "";
++}
++
++int32_t llama_pgrn_buffered_state(void) {
++    return pgr_pc_mode() == PGR_PC_OFF ? -1 : pgr_pc_active();
++}
++
++uint64_t llama_pgrn_buffered_yields(void) {
++    return pgr_pc_yields();
 +}
 +
  int32_t llama_model_n_devices(const struct llama_model * model) {
@@ -4887,10 +4903,10 @@ index cf6dd9e74..526025a37 100644
  
      if (layer.ffn_up_shexp != nullptr) {
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index 46fd38d5f..9f1b30f32 100644
+index 46fd38d5f..0ca0f71d9 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -449,3 +449,169 @@ if (TARGET gguf-model-data)
+@@ -449,3 +449,175 @@ if (TARGET gguf-model-data)
      target_link_libraries(test-export-graph-ops PRIVATE gguf-model-data)
      target_compile_definitions(test-export-graph-ops PRIVATE LLAMA_HF_FETCH)
  endif()
@@ -4901,7 +4917,8 @@ index 46fd38d5f..9f1b30f32 100644
 +    test-peregrine-stream.cpp
 +    ../src/peregrine_cache.c
 +    ../src/peregrine_tier.c
-+    ../src/peregrine_stream.c)
++    ../src/peregrine_stream.c
++    ../src/peregrine_pagecache.c)
 +target_include_directories(test-peregrine-stream PRIVATE
 +    ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 +add_test(NAME test-peregrine-stream COMMAND test-peregrine-stream)
@@ -4926,7 +4943,8 @@ index 46fd38d5f..9f1b30f32 100644
 +    ../src/peregrine_arena.cpp
 +    ../src/peregrine_cache.c
 +    ../src/peregrine_tier.c
-+    ../src/peregrine_stream.c)
++    ../src/peregrine_stream.c
++    ../src/peregrine_pagecache.c)
 +target_compile_features(test-peregrine-arena PRIVATE cxx_std_17)
 +target_include_directories(test-peregrine-arena PRIVATE
 +    ${CMAKE_CURRENT_SOURCE_DIR}/../src)
@@ -4935,7 +4953,8 @@ index 46fd38d5f..9f1b30f32 100644
 +
 +add_executable(test-peregrine-pgrn
 +    test-peregrine-pgrn.cpp
-+    ../src/peregrine_pgrn.c)
++    ../src/peregrine_pgrn.c
++    ../src/peregrine_pagecache.c)
 +target_include_directories(test-peregrine-pgrn PRIVATE
 +    ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 +add_test(NAME test-peregrine-pgrn COMMAND test-peregrine-pgrn)
@@ -4970,7 +4989,8 @@ index 46fd38d5f..9f1b30f32 100644
 +    ../src/peregrine_pgrn.c
 +    ../src/peregrine_cache.c
 +    ../src/peregrine_tier.c
-+    ../src/peregrine_stream.c)
++    ../src/peregrine_stream.c
++    ../src/peregrine_pagecache.c)
 +target_include_directories(test-peregrine-runtime PRIVATE
 +    ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 +target_link_libraries(test-peregrine-runtime PRIVATE ggml)
@@ -4993,7 +5013,8 @@ index 46fd38d5f..9f1b30f32 100644
 +    ../src/peregrine_pgrn.c
 +    ../src/peregrine_cache.c
 +    ../src/peregrine_tier.c
-+    ../src/peregrine_stream.c)
++    ../src/peregrine_stream.c
++    ../src/peregrine_pagecache.c)
 +target_compile_features(test-peregrine-stage PRIVATE cxx_std_17)
 +target_include_directories(test-peregrine-stage PRIVATE
 +    ${CMAKE_CURRENT_SOURCE_DIR}/../src)
@@ -5011,7 +5032,8 @@ index 46fd38d5f..9f1b30f32 100644
 +    ../src/peregrine_pgrn.c
 +    ../src/peregrine_cache.c
 +    ../src/peregrine_tier.c
-+    ../src/peregrine_stream.c)
++    ../src/peregrine_stream.c
++    ../src/peregrine_pagecache.c)
 +target_compile_features(test-peregrine-scratch PRIVATE cxx_std_17)
 +target_include_directories(test-peregrine-scratch PRIVATE
 +    ${CMAKE_CURRENT_SOURCE_DIR}/../src)
@@ -6085,6 +6107,25 @@ index f1be0fe2f..fd2ac3763 100644
 +    std::list<server_prompt_cache_state>::const_iterator find_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, int & lcp, bool * keep_entry = nullptr) const;
  
      bool has_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new) const;
+ 
+diff --git a/tools/server/server-task.cpp b/tools/server/server-task.cpp
+index 595e57ffb..9a761063a 100644
+--- a/tools/server/server-task.cpp
++++ b/tools/server/server-task.cpp
+@@ -1637,6 +1637,14 @@ std::string server_task_result_metrics::to_metrics() {
+             "n_busy_slots_per_decode",
+             "Average number of busy slots per llama_decode() call",
+             (double) metrics.n_busy_slots / std::max((double) metrics.n_decode, 1.0)
++        }, {
++            "pgrn_buffered_active",
++            "PGRN page cache: 1 = buffered reads active, 0 = F_NOCACHE (yielded to memory pressure), -1 = off",
++            (double) llama_pgrn_buffered_state()
++        }, {
++            "pgrn_buffered_yields",
++            "PGRN page cache: buffered -> F_NOCACHE switches under memory pressure since start",
++            (double) llama_pgrn_buffered_yields()
+         },
+     };
  
 diff --git a/tools/server/server.cpp b/tools/server/server.cpp
 index 8b9b73db7..3e627fde9 100644

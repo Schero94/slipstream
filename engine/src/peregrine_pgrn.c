@@ -1,6 +1,7 @@
 /* PGRN v1 reader. Metadata and expert bytes are read with pread; mmap is never used. */
 #include "peregrine_pgrn.h"
 #include "peregrine_io.h"
+#include "peregrine_pagecache.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -76,7 +77,7 @@ static int pgrn_read_full(int fd, void * dst, size_t size, uint64_t offset) {
  * page cache for drives (DRAM-less / non-NVMe externals) that run smoother that
  * way; peregrine_io.h honours it. */
 static void pgrn_set_cache_mode(int fd) {
-    pgr_io_hint_random(fd);
+    pgr_pc_track(fd);   /* F_NOCACHE, or buffered with the runtime pressure fallback */
 }
 
 /* Micro-benchmark a disk's cold-read speed: a few spread reads of the record size.
@@ -533,8 +534,8 @@ const char *pgrn_error(const pgrn_file * file) { return file ? file->error : "in
 
 void pgrn_close(pgrn_file * file) {
     if (!file) return;
-    if (file->fd >= 0) close(file->fd);
-    if (file->fd2 >= 0) close(file->fd2);
+    if (file->fd >= 0) { pgr_pc_untrack(file->fd); close(file->fd); }
+    if (file->fd2 >= 0) { pgr_pc_untrack(file->fd2); close(file->fd2); }
     free(file->refs);
     free(file->layouts);
     free(file);

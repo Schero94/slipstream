@@ -17,8 +17,9 @@
  *   pgr_io_forget           this range is consumed; no need to keep it
  *
  * PGRN_BUFFERED disables all of it, for drives that genuinely run smoother through
- * the page cache (DRAM-less externals). It used to be honoured at one call site
- * only; now it holds everywhere.
+ * the page cache (DRAM-less externals) and to use free RAM as a second expert cache.
+ * Expert-record fds go through peregrine_pagecache.h, which can switch them back to
+ * F_NOCACHE at runtime under memory pressure.
  *
  * The macOS path is deliberately unchanged — plain F_NOCACHE, no added F_RDAHEAD —
  * because every published measurement was taken with exactly that.
@@ -27,6 +28,8 @@
 #define PEREGRINE_IO_H
 
 #include <stdlib.h>
+#include <string.h>
+#include <strings.h>
 
 #if defined(__APPLE__)
 #include <fcntl.h>
@@ -38,8 +41,14 @@
 extern "C" {
 #endif
 
+/* PGRN_BUFFERED: unset / "" / 0 / off / false / no = not requested; auto, 1, on (and any
+ * other value, as before) = requested. The runtime on/off switch for expert reads lives in
+ * peregrine_pagecache.h; this header only answers "may load-time passes use the cache". */
 static inline int pgr_io_buffered_requested(void) {
-    return getenv("PGRN_BUFFERED") != NULL;
+    const char * v = getenv("PGRN_BUFFERED");
+    if (!v || !v[0] || !strcmp(v, "0") || !strcasecmp(v, "off") || !strcasecmp(v, "false") ||
+            !strcasecmp(v, "no")) return 0;
+    return 1;
 }
 
 static inline void pgr_io_hint_random(int fd) {

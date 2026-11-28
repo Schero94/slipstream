@@ -16,10 +16,10 @@ X="/Volumes/Crucial X10/Modelle/qwen3.6-35b-a3b-q5"
 export EVICT_FILES=${EVICT_FILES:-"$X/Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf:$X/Qwen3.6-35B-A3B-UD-Q5_K_XL.pgrn"}
 export STEP_GB=${STEP_GB:-1} MAX_GB=${MAX_GB:-24} HOLD_S=${HOLD_S:-20} SWAP_GUARD_MB=${SWAP_GUARD_MB:-256}
 for r in $(seq 1 "$REPS"); do
-  for arm in ${ORDER:-buffered default}; do
+  for arm in ${ORDER:-buffered default}; do   # buffered = $BUF_ENV (since 2026-11-28 evening: PGRN_BUFFERED=auto, with the pressure fallback)
     python3 "$HERE/evict.py" "$GGUF" "$PGRN" || exit 1
     sleep 25
-    if [ $arm = buffered ]; then "$HERE/pressure.sh" "$M-buffered-p$r" "$CACHE" PGRN_EVICT=decay PGRN_BUFFERED=1
+    if [ $arm = buffered ]; then "$HERE/pressure.sh" "$M-buffered-p$r" "$CACHE" PGRN_EVICT=decay ${BUF_ENV:-PGRN_BUFFERED=auto}
     else "$HERE/pressure.sh" "$M-default-p$r" "$CACHE" PGRN_EVICT=decay; fi
     sleep 25
   done

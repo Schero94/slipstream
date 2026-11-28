@@ -14,6 +14,7 @@
 #include "peregrine_stream.h"
 #include "peregrine_tier.h"
 #include "peregrine_io.h"
+#include "peregrine_pagecache.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -138,7 +139,7 @@ pgr_stream *pgr_stream_new(const char *path, size_t record_bytes, int capacity, 
     if (!s) return NULL;
     s->fd = open(path, O_RDONLY);
     if (s->fd < 0) { pgr_stream_free(s); return NULL; }
-    pgr_io_hint_random(s->fd);
+    pgr_pc_track(s->fd);
     return s;
 }
 
@@ -550,6 +551,6 @@ void   pgr_stream_free(pgr_stream *s) {
     if (s->owns_buf) free(s->buf);
     if (s->staging) free(s->staging);
     if (s->sizes) free(s->sizes);
-    if (s->fd >= 0) close(s->fd);
+    if (s->fd >= 0) { pgr_pc_untrack(s->fd); close(s->fd); }
     free(s);
 }

@@ -48,6 +48,31 @@ assert.match(rust, /#\[serde\(default = "default_true"\)\]\s*pgrn_layer_major: b
 assert.match(rust, /let layer_major = ub_streamed && cfg\.pgrn_layer_major;/);
 assert.match(js, /function persistNextEngineSettings\(ev\)/);
 
+// "Use free memory to speed up the model" (page cache): a 3-way select auto|on|off, default
+// auto, labelled + described (a11y), EN+DE strings, persisted under its own key, sent as
+// cfg.pgrn_page_cache, and main.rs maps it (migrating the old pgrn_buffered boolean).
+assert.match(html, /<label for="pageCacheMode">/);
+assert.match(html, /<select id="pageCacheMode" aria-describedby="pageCacheHint">/);
+const pcOpts = [...html.matchAll(/<select id="pageCacheMode"[\s\S]*?<\/select>/g)][0][0];
+assert.deepEqual([...pcOpts.matchAll(/<option value="(\w+)"/g)].map((m) => m[1]), ["auto", "on", "off"]);
+assert.match(pcOpts, /<option value="auto" selected/);
+assert.match(html, /id="pageCacheHint" data-i18n="hint.pagecache"/);
+assert.doesNotMatch(html, /id="bufferedReads"/);
+for (const key of ["adv.pagecache", "pagecache.auto", "pagecache.on", "pagecache.off", "hint.pagecache", "tip.pagecache"]) {
+  const n = (js.match(new RegExp(`"${key.replace(".", "\\.")}":`, "g")) || []).length;
+  assert.ok(n >= 4, `${key}: EN+DE strings in both dictionaries (found ${n})`);
+}
+assert.match(js, /"hint\.pagecache": "Uses free memory as a cache for the model file — up to ~75 % faster when memory is free; hands the memory back when your Mac needs it\."/);
+assert.match(js, /"hint\.pagecache": "Nutzt freien Arbeitsspeicher/);
+assert.match(js, /const PAGE_CACHE_MODES = \["auto", "on", "off"\];/);
+assert.match(js, /return PAGE_CACHE_MODES\.includes\(v\) \? v : "auto";/);
+assert.match(js, /pgrn_page_cache:\s*pageCacheFromUi\(\)/);
+assert.match(js, /pageCache: pageCacheFromUi\(\)/, "restart note sees the setting");
+assert.match(rust, /pgrn_page_cache: String/);
+assert.match(rust, /_ if legacy_buffered => "on"/);
+assert.match(rust, /page_cache_env\(mode, PAGE_CACHE_AUTO_BROAD, vm_stat_free_inactive_gib\(\)/);
+assert.match(rust, /if std::env::var_os\("PGRN_BUFFERED"\)\.is_none\(\)/);
+
 // Backend errors are "[code ...] English" and mapped to EN/DE; no German literals on the
 // start/stop/download/convert paths.
 for (const lit of ["Server läuft bereits", "Modell (.gguf) fehlt", "PGRN-Sidecar fehlt", "Download läuft bereits",

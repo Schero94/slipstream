@@ -359,8 +359,14 @@ struct ServerConfig {
     draft_model: String, // draft gguf path (DFlash); empty for MTP/none
     #[serde(default)]
     pgrn_mirror: String, // advanced: byte-identical PGRN copy on a 2nd SSD -> dual-SSD striping
+    /// Legacy (<= 0.6.0): the Advanced "buffered reads" checkbox. Only read to migrate an old
+    /// start config: true -> page cache "on" when `pgrn_page_cache` is absent.
     #[serde(default)]
-    pgrn_buffered: bool, // advanced: buffered reads (skip F_NOCACHE) for non-NVMe drives
+    pgrn_buffered: bool,
+    /// "Use free memory to speed up the model": "auto" (default) | "on" | "off".
+    /// -> PGRN_BUFFERED=auto|1 via page_cache_env. Empty = not sent (old UI / old config).
+    #[serde(default)]
+    pgrn_page_cache: String,
     #[serde(default)]
     pgrn_online: bool,   // advanced: online co-activation predictor -> speculative prefetch
     /// Lookahead gating (lossless, measured +29-33% decode at 4-8 GiB cache): the next
@@ -509,6 +515,66 @@ fn dense_memory_check(free_gib: f64, gguf_bytes: u64, headroom_gb: f64) -> Resul
     ))
 }
 
+/// Page-cache setting after migrating the old `pgrn_buffered` boolean.
+fn page_cache_mode(page_cache: &str, legacy_buffered: bool) -> &'static str {
+    match page_cache.trim().to_ascii_lowercase().as_str() {
+        "on" => "on",
+        "off" => "off",
+        "auto" => "auto",
+        _ if legacy_buffered => "on",
+        _ => "auto",
+    }
+}
+
+/// Auto may enable the page cache for every streamed run (the engine's pressure fallback
+/// hands the memory back). false: the gate (bench/RESULTS.md 2026-11-28 "Page cache auto
+/// mode + pressure fallback") did not pass cleanly — with the fallback, "warn" came 2 GiB
+/// later in 2 of 3 pressure runs but 2 GiB earlier in the one where the buffered arm ran
+/// first, and swap at warn was larger in all 3 fallback arms (+120/+393/+225 MB vs
+/// 0/+315/0 MB; the freed cache let the squeeze grow 2 GiB further before warn). So Auto
+/// keeps the conservative full-fit rule below until a fixed-size squeeze test settles it.
+const PAGE_CACHE_AUTO_BROAD: bool = false;
+/// Conservative Auto rule (used when PAGE_CACHE_AUTO_BROAD is false): the free memory must
+/// hold the engine's own need + this share of the expert file + PAGE_CACHE_MARGIN_GIB.
+const PAGE_CACHE_FIT_SHARE: f64 = 1.0;
+const PAGE_CACHE_MARGIN_GIB: f64 = 4.0;
+
+/// "Use free memory to speed up the model" -> engine `PGRN_BUFFERED` value (None = unset,
+/// F_NOCACHE as before). Lossless: only where expert bytes come from changes. Measured
+/// (bench/RESULTS.md 2026-11-28, M3 Pro 36 GB, 4 GiB cache, cold sessions): Groot 13.2 ->
+/// 23.2 tok/s (+75 %, ~80 % of its 10 GB sidecar cached), Qwen3.6 10.3 -> 15.3 (+48 % with
+/// only ~37 % of its 19 GB sidecar cached), 0 MB swap. On -> "1" always. Auto -> "auto"
+/// (engine starts buffered only if pressure is normal; it falls back to F_NOCACHE and drops
+/// the cached pages on warn / swap-out / fast compressor growth) when:
+/// - the run streams (PGRN present, not dense, cache smaller than the expert file), and
+/// - broad: always; otherwise free + inactive >= the metal_memory_check need
+///   (resident + cache + reserve) + PAGE_CACHE_FIT_SHARE x PGRN + PAGE_CACHE_MARGIN_GIB.
+///   An unknown free reading is "no".
+fn page_cache_env(mode: &str, broad: bool, free_gib: Option<f64>, gguf_bytes: u64, pgrn_bytes: u64,
+                  cache_gb: f64, headroom_gb: f64, dense: bool) -> Option<&'static str> {
+    if dense || pgrn_bytes == 0 {
+        return None;
+    }
+    match mode {
+        "on" => return Some("1"),
+        "auto" => {}
+        _ => return None,
+    }
+    let pgrn = pgrn_bytes as f64 / GIB_F;
+    let cache = cache_gb.max(0.0);
+    if cache >= pgrn {
+        return None; // every expert already lives in the engine's own cache
+    }
+    if broad {
+        return Some("auto");
+    }
+    let free = free_gib.filter(|f| f.is_finite() && *f > 0.0)?;
+    let resident = gguf_bytes.saturating_sub(pgrn_bytes) as f64 / GIB_F;
+    let need = resident + cache.min(pgrn) + headroom_gb.max(0.0)
+        + PAGE_CACHE_FIT_SHARE * pgrn + PAGE_CACHE_MARGIN_GIB;
+    if free >= need { Some("auto") } else { None }
+}
+
 /// Expert-cache eviction policy for streamed runs (engine `PGRN_EVICT`, lossless: only which
 /// resident expert is dropped changes, output byte-identical). Decayed-count eviction +
 /// lookahead-protect wins where the cache is small next to the expert file and is neutral
@@ -578,6 +644,44 @@ mod ui_msg_tests {
         assert_eq!(streamed_evict_policy(f64::NAN, pgrn, true), None);
         // threshold scales with the expert file: 10 GiB cache on a 30 GiB sidecar is small
         assert_eq!(streamed_evict_policy(10.0, 30 * G, true), Some("decay"));
+    }
+
+    #[test]
+    fn page_cache_mode_migrates_the_old_boolean() {
+        assert_eq!(page_cache_mode("", false), "auto", "default");
+        assert_eq!(page_cache_mode("", true), "on", "old buffered checkbox -> on");
+        assert_eq!(page_cache_mode("off", true), "off", "new setting wins");
+        assert_eq!(page_cache_mode(" On ", false), "on");
+        assert_eq!(page_cache_mode("AUTO", true), "auto");
+        assert_eq!(page_cache_mode("bogus", false), "auto");
+    }
+
+    #[test]
+    fn page_cache_env_policy() {
+        // Groot: GGUF 11.66 GB, PGRN 10.04 GB (9.35 GiB); Qwen3.6: GGUF ~21 GiB, PGRN 20.13 GB (18.75 GiB)
+        let (gg, gp) = (11_657_618_560u64, 10_035_025_152u64);
+        let (qg, qp) = (21 * G + G / 2, 20_128_754_176u64);
+        // off / dense / no PGRN / cache holds every expert -> unset
+        assert_eq!(page_cache_env("off", true, Some(30.0), gg, gp, 4.0, 3.0, false), None);
+        assert_eq!(page_cache_env("on", true, Some(30.0), gg, 0, 4.0, 3.0, false), None);
+        assert_eq!(page_cache_env("on", true, Some(30.0), gg, gp, 4.0, 3.0, true), None);
+        assert_eq!(page_cache_env("auto", true, Some(30.0), gg, gp, 10.0, 3.0, false), None);
+        // on -> always "1" (the engine still hands memory back), even with little free memory
+        assert_eq!(page_cache_env("on", false, Some(2.0), gg, gp, 4.0, 3.0, false), Some("1"));
+        assert_eq!(page_cache_env("on", false, None, qg, qp, 4.0, 3.0, false), Some("1"));
+        // broad auto: every streamed run
+        assert_eq!(page_cache_env("auto", true, None, qg, qp, 4.0, 3.0, false), Some("auto"));
+        assert_eq!(page_cache_env("auto", true, Some(9.0), qg, qp, 4.0, 3.0, false), Some("auto"));
+        // conservative auto: need + 1.0 x PGRN + 4 GiB must be free
+        // Groot @4: resident 1.51 + 4 + 3 + 9.35 + 4 = 21.86 GiB
+        assert_eq!(page_cache_env("auto", false, Some(22.0), gg, gp, 4.0, 3.0, false), Some("auto"));
+        assert_eq!(page_cache_env("auto", false, Some(21.5), gg, gp, 4.0, 3.0, false), None);
+        // Qwen @4: 2.75 + 4 + 3 + 18.75 + 4 = 32.5 GiB -> not on a busy 36 GB Mac
+        assert_eq!(page_cache_env("auto", false, Some(20.0), qg, qp, 4.0, 3.0, false), None);
+        assert_eq!(page_cache_env("auto", false, Some(33.0), qg, qp, 4.0, 3.0, false), Some("auto"));
+        // unknown / nonsense free reading -> no
+        assert_eq!(page_cache_env("auto", false, None, gg, gp, 4.0, 3.0, false), None);
+        assert_eq!(page_cache_env("auto", false, Some(f64::NAN), gg, gp, 4.0, 3.0, false), None);
     }
 
     #[test]
@@ -690,8 +794,13 @@ fn start_server_impl(app: &tauri::AppHandle, cfg: ServerConfig, state: &AppState
         if !cfg.pgrn_mirror.trim().is_empty() {
             cmd.env("PGRN_MIRROR", cfg.pgrn_mirror.trim());
         }
-        if cfg.pgrn_buffered {
-            cmd.env("PGRN_BUFFERED", "1");
+        // Page cache ("Use free memory to speed up the model"): an exported PGRN_BUFFERED wins.
+        if std::env::var_os("PGRN_BUFFERED").is_none() {
+            let mode = page_cache_mode(&cfg.pgrn_page_cache, cfg.pgrn_buffered);
+            if let Some(v) = page_cache_env(mode, PAGE_CACHE_AUTO_BROAD, vm_stat_free_inactive_gib(),
+                gguf_total_bytes(&cfg.model), file_size(&cfg.pgrn), cfg.cache_gb, cfg.headroom_gb, cfg.dense) {
+                cmd.env("PGRN_BUFFERED", v);
+            }
         }
         if cfg.pgrn_online {
             cmd.env("PGRN_ONLINE_PREDICT", "1");

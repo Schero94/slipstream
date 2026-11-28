@@ -29,13 +29,14 @@ for k in 0 1; do curl -s "http://127.0.0.1:$PORT/completion" -d "$(req $k)" >/de
 echo "# $STAMP $LABEL env=$* pgrn_cached=$("$HERE/fincore" "$PGRN" | awk '{print $3}')%" | tee -a "$TSV"
 ( k=2; while true; do
     v=$(curl -s "http://127.0.0.1:$PORT/completion" -d "$(req $k)" | dec)
-    echo -e "$(date +%H:%M:%S)\t$LABEL\treq=$k\tdecode_tps=$v\trss_mb=$(ps -o rss= -p $PID | awk '{printf "%.0f",$1/1024}')\tpgrn_cached=$("$HERE/fincore" "$PGRN" | awk '{print $3}')" | tee -a "$TSV"
+    echo -e "$(date +%H:%M:%S)\t$LABEL\treq=$k\tdecode_tps=$v\trss_mb=$(ps -o rss= -p $PID | awk '{printf "%.0f",$1/1024}')\tpgrn_cached=$("$HERE/fincore" "$PGRN" | awk '{print $3}')\tpc_off=$(grep -c "buffered reads OFF" "$LOG")\tpc_on=$(grep -c "buffered reads ON (" "$LOG")" | tee -a "$TSV"
     k=$((k+1)); done ) &
 DEC=$!
 sleep 30                                   # baseline decode before the hog starts
 echo "# hog start" | tee -a "$TSV"
 python3 "$HERE/hog.py" "$TSV" | sed "s/^/hog\t$LABEL\t/"
 echo "# hog end" | tee -a "$TSV"
+grep "\[PGRN\] page cache" "$LOG" | sed "s/^/# engine: /" | tee -a "$TSV"
 sleep 30                                   # recovery decode after release
 kill $DEC 2>/dev/null; wait $DEC 2>/dev/null
 kill $PID; wait $PID 2>/dev/null

@@ -1,0 +1,8 @@
+20261128-223648	model=groot	arm=old	rep=1	load_s=36.0	bin=/private/tmp/claude-501/-Volumes-Crucial-X10-SLipstream-clone/1fdf0379-7ccd-4bd5-a0f7-1457ad9b5c93/scratchpad/bin-baseline-pc/llama-server
+20261128-223729	model=groot	arm=new	rep=1	load_s=8.7	bin=/Volumes/Crucial X10/SLipstream clone/slipstream/llama.cpp-slipstream/build-static/bin/llama-server
+20261128-223832	model=groot	arm=old	rep=2	load_s=29.7	bin=/private/tmp/claude-501/-Volumes-Crucial-X10-SLipstream-clone/1fdf0379-7ccd-4bd5-a0f7-1457ad9b5c93/scratchpad/bin-baseline-pc/llama-server
+20261128-223913	model=groot	arm=new	rep=2	load_s=8.7	bin=/Volumes/Crucial X10/SLipstream clone/slipstream/llama.cpp-slipstream/build-static/bin/llama-server
+20261128-224045	model=qwen	arm=old	rep=1	load_s=57.1	bin=/private/tmp/claude-501/-Volumes-Crucial-X10-SLipstream-clone/1fdf0379-7ccd-4bd5-a0f7-1457ad9b5c93/scratchpad/bin-baseline-pc/llama-server
+20261128-224136	model=qwen	arm=new	rep=1	load_s=15.8	bin=/Volumes/Crucial X10/SLipstream clone/slipstream/llama.cpp-slipstream/build-static/bin/llama-server
+20261128-224309	model=qwen	arm=old	rep=2	load_s=57.4	bin=/private/tmp/claude-501/-Volumes-Crucial-X10-SLipstream-clone/1fdf0379-7ccd-4bd5-a0f7-1457ad9b5c93/scratchpad/bin-baseline-pc/llama-server
+20261128-224400	model=qwen	arm=new	rep=2	load_s=15.8	bin=/Volumes/Crucial X10/SLipstream clone/slipstream/llama.cpp-slipstream/build-static/bin/llama-server

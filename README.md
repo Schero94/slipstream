@@ -252,6 +252,8 @@ The app's dropdown is seeded with these, but you can point it at any compatible 
 
 A converter pulls the stacked expert tensors out of the GGUF into a streamable binary that sits next to it, the PGRN sidecar. Reads go through `pread` with `F_NOCACHE`, which keeps the OS page cache from ballooning and fighting the RAM budget.
 
+When the Mac has memory to spare, the app can let macOS keep the expert file in its file cache instead (setting "Use free memory to speed up the model"). On an M3 Pro with 36 GB and a 4 GiB expert cache that made answers come out 65–77 % faster (Groot 13.6 → 24.1 tok/s, Qwen3.6 10.3 → 17.0), with the same answers and no swap. As soon as another app needs the memory — macOS starts compressing, swapping or reports memory pressure — the engine stops using the file cache and hands it back within about a second. "Auto" (the default) only turns it on when the whole expert file fits in free memory with room to spare; "On" uses it whenever possible.
+
 The converter is native (`llama-pgrn-convert`) and ships inside the app, so converting a model is a button rather than a Python setup. It reports progress as JSONL and takes about 2¼ minutes for a 22.8 GB source on this Mac. Because that is long enough for a laptop lid or a Ctrl-C to interfere, it is resumable: a cancelled run keeps its `.partial` next to a journal recording the directory entry of every chunk it finished, and `--resume` re-reads that prefix against the journalled CRCs before continuing. The payload is `fsync`ed *before* its records are journalled, so the journal can only ever lag the data — which is what makes the boundary trustworthy. Two runs of the 22.8 GB model, each interrupted twice and resumed, came out byte-identical to an uninterrupted one.
 
 The cache is partitioned by layer, one bounded CLOCK-LRU-K tier each. Cross-layer eviction is impossible by construction, so streaming behaviour stays predictable. Above that sits the memory-health gate, which rejects any cache size that would push the Mac into swap. "The Mac stays usable" is a hard invariant here, not an aspiration.
@@ -374,7 +376,7 @@ Two environment variables cover the multi-disk case:
 |---|---|
 | `PGRN_MIRROR=/path/to/copy.pgrn` | A byte-identical PGRN copy on a second SSD. Reads get striped across both, split in proportion to each disk's probed cold-read bandwidth. |
 | `PGRN_MIRROR_WEIGHT=N` | Override that split, as a percentage sent to the primary disk. |
-| `PGRN_BUFFERED=1` | Skip `F_NOCACHE` and let the OS page cache back the reads. Faster per read, but the cache is then unbounded. See BENCHMARKS.md before using it. |
+| `PGRN_BUFFERED=auto\|1` | Let the OS file cache back the expert reads (65–77 % faster decode when the memory is free). The engine switches back to `F_NOCACHE` and drops the cached pages when macOS reports pressure, swaps, or compresses fast, and returns after 30 s of calm. `auto` = only if pressure is normal at start. Lossless. The app's "Use free memory to speed up the model" sets it. |
 | `PGRN_LOOKAHEAD=N` | Lookahead prefetch, on by default with `--pgrn` (N = 0). N > 0 also prefetches N extra predicted experts per layer; `-1` turns it off. Lossless. |
 | `PGRN_STEER=0.02` | Turbo: while generating, prefer experts already in RAM or being prefetched. Lossy, off by default (see Measured results). |
 
