@@ -1,0 +1,7 @@
+Write a complete, well-commented Python module that implements an LRU cache with a time-to-live per entry, thread safety, and statistics (hits, misses, evictions). Include type hints and a short usage example.
+Explain step by step how a B-tree index speeds up range queries in a relational database, and compare it with a hash index. Use a small worked example with ten keys.
+Write a Rust function that parses a semantic version string like 1.4.2-beta.3+build.7 into a struct, with error handling and unit tests.
+Draft a polite but firm email to a supplier whose last three deliveries arrived late, asking for a corrective plan and proposing a weekly status call.
+Implement Dijkstra's shortest path algorithm in TypeScript for a weighted directed graph given as an adjacency list, and explain its time complexity.
+Summarize the causes, main events and consequences of the 1929 stock market crash for a high-school history class, in clear paragraphs.
+Write a Bash script that watches a directory for new .csv files, validates that each has a header row with the columns id,name,amount, moves valid files to processed/ and invalid ones to rejected/, and logs every action with a timestamp.

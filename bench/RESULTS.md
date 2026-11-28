@@ -4992,3 +4992,100 @@ Regenerate key and the battery opt-in clicked through the mock.
 - Side finding worth an experiment: with the whole sidecar in the file cache Groot decodes ~35 %
   faster. macOS file-cache pages are clean and reclaimable — the opt-in PGRN_BUFFERED path
   (buffered reads) may be a real win when RAM is free; must keep 0 MB swap (backlog).
+
+## Page cache for the PGRN (PGRN_BUFFERED=1) — cold-start sessions + memory-pressure test — 2026-11-28
+
+Question (backlog 8.0): the Groot correction showed ~35 % more decode with the sidecar in macOS's
+file cache. Does the existing opt-in `PGRN_BUFFERED=1` (skips F_NOCACHE on every PGRN read,
+`engine/src/peregrine_io.h`; app field `pgrn_buffered`) give that win from a cold start, losslessly,
+with 0 MB swap — and what happens when another app needs the memory?
+
+**Method.** Binary `llama.cpp-slipstream/build-static/bin/llama-server` (built 10:57, no newer source;
+same binary as the correction). App regime = `run_arm_server.sh` flags (compact slots, io 8,
+lookahead on, no MTP, ctx 4096, ub 2048), cache 4 GiB, `PGRN_EVICT=decay` (the app sets it: cache
+< 0.45 × PGRN for both models). Models from `~/Modelle` (internal SSD). New scripts in
+`bench/fetchwall/pagecache/`:
+- `fincore.c` — PGRN/GGUF residency in the file cache (mmap + mincore, touches nothing).
+- `evict.py` — reads the external Qwen3.6-Q5 GGUF+PGRN (plain buffered reads, no sudo) until
+  GGUF and PGRN are < 2 % resident (checked with fincore; 8–16 GiB read per eviction).
+- `session.sh` / `run.sh` — every session starts cold (evict, 25 s cooldown), one server, 7
+  consecutive `/completion` requests with distinct prompts (`prompts.txt`): 6 × 160 tokens + 1 × 512,
+  greedy, no warm-up. Arms interleaved default, buffered, default, buffered (2 reps). Raw rows:
+  `bench/fetchwall/results/pagecache.tsv` (per request: decode/prefill tok/s, hash, swap Δ,
+  swapouts Δ, pressure level, RSS, vm_stat file-backed GiB, PGRN % cached, load time).
+- `pressure.sh` / `run_pressure.sh` / `hog.py` — server decoding continuously (160-token requests)
+  while a separate process allocates incompressible memory (random bytes) in 1 GiB steps every 3 s
+  until `kern.memorystatus_vm_pressure_level` leaves 1 (= warn; never critical) or swap grows
+  > 256 MB, holds, releases. Logs free/file-backed/compressor GiB, swap, swapouts and the time to
+  spawn `/bin/ls` (responsiveness) per step. Raw: `results/pagecache_pressure.tsv`.
+
+**1. Cold-start sessions (decode tok/s; steady = mean of requests 2–6).**
+
+| model, 4 GiB | arm | req 1 (cold) | steady | 512-tok req | prefill (steady) | load (start→healthy) | PGRN cached | swap Δ / swapouts | pressure |
+|---|---|---:|---:|---:|---:|---:|---:|---|---|
+| Groot-19B r1 | default | 13.98 | 13.34 | 12.32 | 23.4 | 31 s | 0 % | 0 / 0 | normal |
+| Groot-19B r1 | buffered | 23.22 | 23.05 | 22.09 | 44.4 | 8 s | 76–81 % | 0 / 0 | normal |
+| Groot-19B r2 | default | 13.41 | 13.10 | 12.07 | 23.1 | 31 s | 1.7 % | 0 / 0 | normal |
+| Groot-19B r2 | buffered | 23.47 | 23.32 | 21.83 | 45.5 | 7 s | 80–84 % | 0 / 0 | normal |
+| Qwen3.6-35B r1 | default | 10.43 | 10.31 | 9.06 | 17.5 | 59 s | 0 % | 0 / 0 | normal |
+| Qwen3.6-35B r1 | buffered | 15.45 | 14.95 | 12.97 | 22.2 | 14 s | 35–39 % | 0 / 0 | normal |
+| Qwen3.6-35B r2 | default | 10.37 | 10.35 | 8.98 | 17.8 | 60 s | 0.3 % | 0 / 0 | normal |
+| Qwen3.6-35B r2 | buffered | 15.26 | 15.73 | 13.15 | 21.6 | 13 s | 35–39 % | 0 / 0 | normal |
+
+- **Decode: Groot +75 % (13.2 → 23.2 steady), Qwen3.6 +48 % (10.3 → 15.3).** Already on the first
+  request of a cold session (the load-time hash and the first prompt fill the cache, see below).
+  Reps agree within 2 %. Larger than the earlier `cat`-warmed F_NOCACHE runs (17.9/19.4 tok/s):
+  buffered reads also get the kernel's read-ahead clusters.
+- **Lossless:** all 7 output hashes identical across all 4 sessions per model (Groot request 1 =
+  3a83d0323170, as in the correction; Qwen 38b5b06864f1 …).
+- **0 MB swap, 0 swapouts, pressure normal** in every session. RSS: buffered 6.4–6.6 GB vs default
+  6.9–7.7 GB (Groot), 7.6–7.8 vs 8.2–9.0 GB (Qwen) — the file cache is not counted in RSS.
+- macOS bounds the file cache itself: vm_stat file-backed stayed ~9–10.7 GiB in all sessions (this
+  Mac had ~9–10 GiB in the compressor from other apps, ~8 GiB free before the server started). The
+  19 GB Qwen sidecar was only ~37 % cached (~7 GB) and still gave +48 %.
+- **Load time:** start → healthy 31 → 7 s (Groot), 60 → 13 s (Qwen). Cause: the load-time GGUF
+  identity hash (`pgr_sha256_file`, `src/llama.cpp` PGRN check) reads the whole GGUF in 64 KiB
+  reads; with F_NOCACHE there is no read-ahead (~0.4 GB/s), buffered it streams. A probe
+  (`hashread.py`, F_NOCACHE, 4 GiB of the cold Groot GGUF) read 8 MiB blocks at 1.72–1.90 GB/s vs
+  64 KiB at 0.41–0.85 GB/s — indicative only (the probe left pages resident despite F_NOCACHE), but
+  it points at a cheap, separate fix: hash with large reads (backlog).
+
+**2. Memory-pressure test (Groot, 4 GiB, decay, server decoding throughout).**
+
+| run | arm | hog at warn | swap Δ (whole run) | compressor at warn | file cache at warn | spawn /bin/ls | decode before → during → after |
+|---|---|---:|---|---:|---:|---:|---|
+| p1 (hold 20 s) | buffered | 4 GiB | **0 MB**, 0 swapouts | 10.2 → 14.2 GiB | 10.1 → 7.6 GiB | 3.5–10 ms | 22.4–24.2 → 18.4–22.4 → 21.9–24.6 |
+| p1 (hold 20 s) | default | 8 GiB | +139 MB (during the hold at warn) | 9.7 → 15.8 GiB | 10.6 → 2.6 GiB | 3.2–5.0 ms | 13.3–14.4 → 12.2–13.0 → 12.2–13.1 |
+| p2 (hold 10 s, order reversed) | default | 7 GiB | +559 MB (at the step into warn) | 9.0 → 15.8 GiB | 9.4 → 4.4 GiB | 3.4–4.3 ms | 13.6–14.2 → 11.6–12.5 → 12.2–13.4 |
+| p2 (hold 10 s, order reversed) | buffered | 6 GiB | +62 MB (during the hold at warn) | 9.1 → 15.9 GiB | 11.4 → 7.0 GiB | 3.7–6.7 ms | 23.6–24.7 → 17.4–21.2 → 21.2–23.7 |
+
+- Swap appeared only when the hog pushed the Mac into "warn", in both arms, and was not larger with
+  buffered (0 / +62 MB buffered vs +139 / +559 MB default). The Mac stayed responsive in all runs
+  (`/bin/ls` spawn ≤ 10 ms); pressure never reached critical. After release, buffered decode was back
+  to ~23–24 tok/s within two requests (PGRN re-cached to 92–96 %).
+- **But the cached PGRN does not behave like free memory.** With buffered, macOS starts compressing
+  other apps' memory from the first GiB of the hog and keeps 7–7.6 GiB of hot PGRN pages, instead of
+  dropping the file cache first (default: file cache 10 → 2.6–4.4 GiB before any compression).
+  So the Mac reaches "warn" 1–4 GiB earlier (4 vs 8 GiB, 6 vs 7 GiB). During the squeeze buffered
+  decode drops to 17–21 tok/s (PGRN 50–67 % cached) — still faster than default (12–13).
+- This is the T6 (2026-07-24) failure mode in a mild form: then the page cache grew without a bound
+  next to a 2 GiB arena and caused 1116 swapouts; now, with a 4 GiB arena, decay and macOS bounding
+  the file cache (~10 GiB here), the sessions themselves show 0 swap, and the pressure only comes
+  from a second app squeezing memory.
+- Qwen3.6 pressure test not run: the two Groot runs already took swap to 1088 MB system-wide
+  (from 328 MB; the default arm's +559 MB step is the largest part), and repeating would only cost
+  the user's Mac more swap. Its sessions show no pressure (normal, 0 swap) with ~7 GB of PGRN cached.
+
+**Verdict:** consistent, lossless decode win (Groot +75 %, Qwen3.6 +48 %, prefill +90 % / +25 %,
+load 4× faster) with 0 MB swap in normal use. Under an external memory squeeze it does not cause
+extra swap, but it makes macOS hit "warn" earlier because hot PGRN pages are kept while other apps
+are compressed. Not flipped. Proposed app policy (for the user to decide):
+1. Now: `auto` = buffered on at start when free + inactive ≥ engine need (GGUF dense + cache +
+   headroom, the existing `metal_memory_check` inputs) + PGRN size + 4 GiB margin; else off. Keep the
+   manual toggle (on/off/auto). On this 36 GB Mac that enables Groot (10 GB sidecar) but not Qwen3.6
+   (19 GB), unless the Mac is otherwise idle.
+2. Next (needed before buffered can be on for every streamed run, which the Qwen data would justify):
+   a pressure fallback — the app watches the memory-pressure level and, on warn, tells the engine to
+   set F_NOCACHE on its PGRN fds at runtime (stops refreshing the pages, so they age out and macOS can
+   drop them instead of compressing other apps); back to buffered when normal again. Then re-run
+   this pressure test and require "warn no earlier than default".
