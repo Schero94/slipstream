@@ -14,7 +14,14 @@ It ships as a Mac app with the engine bundled inside. Download the `.dmg`, drag 
 
 > “…it's quite terrible to have everybody have a bunch of the world's limited supply of DRAM sitting in their own computer…” ([source](https://www.xda-developers.com/sam-altman-says-its-quite-terrible-that-people-have-ram-in-their-pcs-during-a-shortage/)) — and weeks later: “I want people to have a lot of RAM.” ([source](https://www.pcgamer.com/hardware/memory/i-want-to-be-clear-i-want-people-to-have-a-lot-of-ram-says-sam-altman-weeks-after-seeming-to-say-the-opposite/)) — Sam Altman. We picked the second one, without buying any: **[⬇ Download more RAM](https://github.com/Schero94/slipstream/releases/latest)**.
 
-**New in v0.6.0:** **Your Macs** (experimental) — your MacBook's editor can use the model on a bigger
+**New in v0.6.1:** the model **starts ~3.5× faster** for everyone (cold start on a 36 GB M3 Pro: Qwen3.6
+57 → 16 s, Groot 33 → 9 s). New setting **"Use free memory to speed up the model"**: Auto (default) is careful
+and only turns on with lots of free memory, so on a busy Mac it usually stays off; **On** is the fastest
+(4 GiB cache: Groot 13.4 → 24 tok/s, Qwen3.6 10.2 → 16.5–17 tok/s, same answers) and hands the memory back when
+macOS runs short, but may make macOS compress other apps sooner. Groot's honest speed is ~14 tok/s at 4 GiB
+(not 17.6). Scripts: `PGRN_BUFFERED` changed meaning. Details in [`docs/RELEASE_0.6.1.md`](docs/RELEASE_0.6.1.md).
+
+**v0.6.0:** **Your Macs** (experimental) — your MacBook's editor can use the model on a bigger
 Mac in the same network, paired with a 6-digit code, encrypted, nothing goes to the internet. Tested
 on one Mac with two instances, not yet between two real Macs (network permission prompt, real Wi-Fi,
 sleep/wake). Also new: a share card in the Live tab that draws a picture of your own numbers (made on

@@ -5232,3 +5232,87 @@ Binary built 23:11:45, newer than every source.
   Same criterion as 21eb941 (unchanged by these fixes); one run cannot say whether the growth came from the
   page cache or from something else on the Mac. Groot auto: no yield.
 - Gains in line with 21eb941 (+81 % Groot, +62 % Qwen on req 0–5). System swap 4120.75 MB before and after.
+
+## 0.6.1 release gate — PASS — 2026-11-28/29
+
+- Engine changed since 0.6.0 (page cache auto mode + pressure fallback 21eb941, review fixes 705cbca, 8 MiB identity
+  hash). build-static rebuilt inside scripts/heavy.sh after touching all 111 Slipstream-changed tree files (owned +
+  patched): llama-server 23:31:18 (sha256 4a4b746632b1…), llama-pgrn-convert 23:31:20 (49a2851cda04…), 14 test-peregrine
+  binaries; newest source 23:30:17 (the touch), no source newer than llama-server; otool -L system frameworks + /usr/lib
+  only. engine_sync.sh --verify PASS (exit 0; engine/ and the seams patch unchanged by the sync). ctest -R peregrine 14/14.
+- Regime: app flags (e4/e5/e6 scripts: compact slots, io 8, lookahead on, no MTP, -c 40960, LM=1 → -b 40960 -ub 2048,
+  --cache-ram 2048 -fa on --jinja), 4 GiB, PGRN_EVICT=decay (app: cache < 0.45 × PGRN), Qwen3.6-35B-A3B Q4 from ~/Modelle.
+  **Page cache = the app default:** Auto's full-fit rule needs free + inactive ≥ ~32 GiB for Qwen3.6 at 4 GiB; this Mac
+  had 18.2 GiB → Auto sends nothing → PGRN_BUFFERED unset (F_NOCACHE; no `[PGRN] page cache` line in those logs).
+  Every run cold: `pagecache/evict.py` (fdrop + 8 GiB filler) → GGUF/PGRN 0.0 % resident, 25 s cooldown.
+  Script: scratchpad gate061.sh; raw rows in results/summary.tsv (label gate061*).
+
+| run | S1 / C1 first long prompt | S2 / C2 reuse | other | output hashes | swap Δ |
+|---|---:|---:|---|---|---:|
+| E4 default (LM=1) | 39,517 tok, 153.9 s | 1.8 s | — | a9f8c4863784 / c4062b92a557 | −104 MB |
+| E4 PGRN_BUFFERED=1 | 39,517 tok, 142.7 s | 1.8 s | page cache on at start, 1 yield ("compressing", 237 ms drop) | a9f8c4863784 / c4062b92a557 | −32 MB |
+| E6 default | 37,407 tok, 144.3 s | C2 1.4 s | C3 (date changed) 22.4 s | fc14398b032c / 86b8ff31ee95 / 86b8ff31ee95 | −32 MB |
+| E5 default (LM=1) | 39,517 tok, 142.0 s | S2 2.4 s | save 1.30 s, restore 0.34 s, 1042 MB | a9f8c4863784 / c4062b92a557 | 0 |
+
+- toolchoice_smoke.sh: null / auto / required → list_dir {"path":"src"}; named read_file → **read_file** {"path":"src"};
+  none → no tool call — identical to the 0.5.2 gate.
+- All hashes = the 0.5.x gates; buffered reads give the identical output. System swap 3936 → 3745 MB over the gate.
+- S1 was slower than the 0.5.2 gate (131.5 s, which did not evict). Checked with a cold interleaved A/B, same harness
+  (E4 LM=1 decay, evict before each run; scratchpad ab_s1.sh): 0.6.0 engine (88f31072, = shipped 0.6.0) 134.7 / 133.4 s vs
+  0.6.1 candidate 139.6 / 132.3 s — means 134.1 vs 136.0 s, ranges overlap, identical hashes, S2 1.8 s all. No regression
+  shown; the 153.9 s gate run is an outlier (first run after the build; an antivirus scanner was active on this Mac).
+  save in E5 1.30 s vs 0.21 s at 0.5.2 — one run, not investigated (restore and S2 normal).
+
+## 0.6.1 release artifacts — bundle verification — 2026-11-29
+
+- 0.6.1 = engine page cache (auto mode + pressure fallback, review fixes) + 8 MiB identity hash + app setting "Use free
+  memory to speed up the model" + docs. Version 0.6.1 in Cargo.toml, app Cargo.toml, tauri.conf.json, both lockfiles
+  (10 / 11 entries, same set as 0.6.0).
+- Staging: llama-server / pgrn-convert copied from the gated build-static (4a4b746632b1… / 49a2851cda04…). MLX parts
+  (omlx/, uv, libpgrn_host.dylib) from the v0.6.0 release zip (`gh release download v0.6.0 -p '*.zip'`, sha 222e6c5754f9… =
+  the 0.6.0 table); the staged omlx-pgrn tree was already identical to the zip (diff -rq, excluding __pycache__).
+  apply_omlx_overlays.sh, __pycache__ removed (also under target/release/resources), test_staged_resources_complete.py 4/4.
+  `cargo tauri build` inside scripts/heavy.sh (log ../tauri_build_061.log).
+- DMG: hdiutil verify VALID; mounted codesign --deep --strict OK (adhoc,runtime); CFBundleShortVersionString/CFBundleVersion
+  0.6.1; 479 files under Contents/Resources (file list identical to the 0.6.0 app); 16/16 runtime components (executables
+  +x); 0 __pycache__/.pyc; 0 Ollama files; 5 Mach-O all arm64; llama-server otool: system frameworks + /usr/lib only.
+  diff -r vs the 0.6.0 app: Info.plist, peregrine-control, llama-server, pgrn-convert, CodeResources. Info.plist has
+  NSLocalNetworkUsageDescription + NSBonjourServices ["_slipstream._udp"]; de.lproj/InfoPlist.strings lint OK with the key.
+- Embedded frontend: tauri-codegen brotli assets (OUT_DIR peregrine-control-ffbbddbc…/tauri-codegen-assets e82d514d….js,
+  74ee3bcb….html) occur byte-for-byte in the mounted peregrine-control; the .js decompresses to exactly app/dist/app.js
+  (sha256 2951dff9cbe5…, pagecache.auto/on/off EN+DE); the .html has the same id=/data-i18n= set as app/dist/index.html and
+  `<select id="pageCacheMode">` with auto (selected) / on / off.
+- Bundled-engine smoke from the mounted DMG (scratchpad bundle_smoke.sh → run_arm_server.sh, BIN=/Volumes/Slipstream/…/
+  llama-server, SPEC_ARGS=" ", CTX=40960, -b 40960 -ub 2048, --cache-ram 2048 -fa on --jinja --no-warmup --metrics, 4 GiB,
+  PGRN_LAYER_MAJOR=1 PGRN_EVICT=decay, prompt_code.txt, 160 tokens greedy after the harness's 16-token warm-up request,
+  models from ~/Modelle). Cold before every arm (evict.py → 0.0 % / 0.0 %, 25 s). Default = PGRN_BUFFERED unset (what
+  Auto sends at 18–20 GiB free + inactive); load = server start → "model loaded" (server log clock).
+
+| model | arm | load | decode tok/s | prefill tok/s | out | peak RSS | swap Δ |
+|---|---|---:|---:|---:|---|---:|---:|
+| Qwen3.6-35B-A3B | default | 15.8 s | 10.61 | 24.5 | 38b5b06864f1 | 8958 MB | 0 |
+| Qwen3.6-35B-A3B | PGRN_BUFFERED=1 | 15.3 s | 15.93 | 63.0 | 38b5b06864f1 | 8890 MB | 0 |
+| Groot-19B-A3B | default | 8.6 s | 14.24 | 35.7 | 3a83d0323170 | 7604 MB | 0 |
+| Groot-19B-A3B | PGRN_BUFFERED=1 | 8.4 s | 24.69 | 89.6 | 3a83d0323170 | 7602 MB | 0 |
+
+  Hashes = 0.6.0/0.5.3 in all arms; buffered logged "mode on, buffered reads ON at start, pressure fallback on", no yield.
+  Single reps (not an A/B); load 15–16 s / 8–9 s vs 0.6.0's 57 / 30–36 s (loadtime.sh, 21eb941 entry).
+- P2P smoke with the shipped binaries (scratchpad p2p_smoke.sh, unchanged from 0.6.0): slipstream-node 0.6.1 from the
+  extracted node tarball + llama-server from the DMG (Groot, 4 GiB) on 127.0.0.1:18080; QUIC on /ip4/127.0.0.1/udp/19003
+  (pair --show-code on the loopback listener, share --no-announce, use --no-discovery; 0 "announced" lines, share logs
+  announced=false). Wrong code from a third identity refused; pair in 37 ms; both trust lists show Slipstream 0.6.1.
+  Chat completion direct vs forwarder identical (msg ad82971f6fd4, 78 tokens, finish stop, usage equal — same as 0.6.0).
+  No token 401, wrong token 401, token 200; POST /slots/0?action=save → 403. `trust revoke` on A: revoked_disconnect in
+  1 ms, B got unpaired_by_peer and exited ("removed this Mac from its paired Macs"); A's trust list empty. Swap Δ 0; no
+  llama-server/slipstream-node left, ports 18080/18081 and UDP 19003 free. LocalHostName untouched by this run (it
+  still carries the "-2" from the 2026-11-28 incident in the lessons).
+- App from the DMG (open -n, osascript quit): quit in 0.21 s; no listener on 8080/8081 while running or after; no
+  peregrine-control/llama-server left. Sharing toggle not touched.
+- Zip (ditto -c -k --sequesterRsrc --keepParent from the mounted app): unpacks byte-identical (diff -r), codesign OK.
+  Node tarball: `cargo build --release -p p2p-node` in heavy.sh, slipstream-node 0.6.1 arm64 (SystemConfiguration,
+  CoreFoundation, /usr/lib only; adhoc linker-signed); layout identical to 0.6.0.
+- Tests: workspace 340/340, Tauri 122/122 + 1 ignored, Python 44/44 (+2 subtests, uvx pytest), UI contracts 9/9,
+  ctest peregrine 14/14, headless assets PASS (ripgrep 15.1.0 built into the scratchpad with cargo install — no real rg
+  was on PATH, only a shell-function wrapper).
+- Artifacts (release-0.6.1/, SHA256SUMS.txt): Slipstream_0.6.1_aarch64.dmg 72,375,822 B 4fd33bda3994… · zip 70,821,898 B
+  99b09c0efaec… · slipstream-node_0.6.1_macos_aarch64.tar.gz 7,220,488 B a22cf9b9c85f….

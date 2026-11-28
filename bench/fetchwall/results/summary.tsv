@@ -567,3 +567,22 @@ e6 gate052b swap_delta_mb=0
 20261128-195337	srv	label=groot-cold-c4-r2	cache=4	decode_tps=14.17	prompt_n=57	ttft_s=1.6	prefill_tps=35.7	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=6882	lm_decodes=0	out=3a83d0323170	spec=none	env=PGRN_EVICT=decay
 20261128-195435	srv	label=groot-cold-c8-r1	cache=8	decode_tps=28.09	prompt_n=57	ttft_s=0.5	prefill_tps=114.7	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=10980	lm_decodes=0	out=3a83d0323170	spec=none	env=PGRN_EVICT=off
 20261128-195527	srv	label=groot-cold-c8-r2	cache=8	decode_tps=28.17	prompt_n=57	ttft_s=0.5	prefill_tps=114.2	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=10980	lm_decodes=0	out=3a83d0323170	spec=none	env=PGRN_EVICT=off
+20261128-233323	e4	label=gate061	S1_prompt_n=39517	S1_ttft_s=153.9	B_prompt_n=23	S2_prompt_n=33	S2_cache_n=39476	S2_ttft_s=1.8	S1_out=a9f8c4863784	S2_out=c4062b92a557
+e4 gate061 peak_rss_mb=9929 swap_delta_mb=-104.00
+20261128-233707	e4	label=gate061-buf	S1_prompt_n=39517	S1_ttft_s=142.7	B_prompt_n=23	S2_prompt_n=33	S2_cache_n=39476	S2_ttft_s=1.8	S1_out=a9f8c4863784	S2_out=c4062b92a557
+e4 gate061-buf peak_rss_mb=9785 swap_delta_mb=-32.00
+20261128-234039	e6	label=gate061	C1_prompt_n=37407	C1_ttft_s=144.3	C2_prompt_n=26	C2_cache_n=4406	C2_ttft_s=1.4	C3_prompt_n=4432	C3_cache_n=0	C3_ttft_s=22.4	C1_out=fc14398b032c	C2_out=86b8ff31ee95	C3_out=86b8ff31ee95
+e6 gate061 swap_delta_mb=-32.00
+20261128-234459	e5	label=gate061	S1_prompt_n=39517	S1_ttft_s=142.0	S1_out=a9f8c4863784	save_wall_s=1.30	save_ms=1297	saved_tokens=39564	file_mb=1042	restore_wall_s=0.34	restored_tokens=39564	S2_prompt_n=33	S2_cache_n=39476	S2_ttft_s=2.4	S2_out=c4062b92a557	swap_delta_mb=0
+20261128-235036	e4	label=ab061-old-r1	S1_prompt_n=39517	S1_ttft_s=134.7	B_prompt_n=23	S2_prompt_n=33	S2_cache_n=39476	S2_ttft_s=1.8	S1_out=a9f8c4863784	S2_out=c4062b92a557
+e4 ab061-old-r1 peak_rss_mb=10473 swap_delta_mb=-16.00
+20261128-235444	e4	label=ab061-new-r1	S1_prompt_n=39517	S1_ttft_s=139.6	B_prompt_n=23	S2_prompt_n=33	S2_cache_n=39476	S2_ttft_s=1.8	S1_out=a9f8c4863784	S2_out=c4062b92a557
+e4 ab061-new-r1 peak_rss_mb=10472 swap_delta_mb=-1271.74
+20261128-235813	e4	label=ab061-old-r2	S1_prompt_n=39517	S1_ttft_s=133.4	B_prompt_n=23	S2_prompt_n=33	S2_cache_n=39476	S2_ttft_s=1.8	S1_out=a9f8c4863784	S2_out=c4062b92a557
+e4 ab061-old-r2 peak_rss_mb=10472 swap_delta_mb=-24.00
+20261129-000221	e4	label=ab061-new-r2	S1_prompt_n=39517	S1_ttft_s=132.3	B_prompt_n=23	S2_prompt_n=33	S2_cache_n=39476	S2_ttft_s=1.8	S1_out=a9f8c4863784	S2_out=c4062b92a557
+e4 ab061-new-r2 peak_rss_mb=10474 swap_delta_mb=0
+20261129-000836	srv	label=bundle061-qwen-default	cache=4	decode_tps=10.61	prompt_n=57	ttft_s=2.3	prefill_tps=24.5	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=8958	lm_decodes=0	out=38b5b06864f1	spec=none	env=PGRN_LAYER_MAJOR=1 PGRN_EVICT=decay
+20261129-000952	srv	label=bundle061-qwen-buffered	cache=4	decode_tps=15.93	prompt_n=57	ttft_s=0.9	prefill_tps=63.0	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=8890	lm_decodes=0	out=38b5b06864f1	spec=none	env=PGRN_LAYER_MAJOR=1 PGRN_EVICT=decay PGRN_BUFFERED=1
+20261129-001059	srv	label=bundle061-groot-default	cache=4	decode_tps=14.24	prompt_n=57	ttft_s=1.6	prefill_tps=35.7	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=7604	lm_decodes=0	out=3a83d0323170	spec=none	env=PGRN_LAYER_MAJOR=1 PGRN_EVICT=decay
+20261129-001155	srv	label=bundle061-groot-buffered	cache=4	decode_tps=24.69	prompt_n=57	ttft_s=0.6	prefill_tps=89.6	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=7602	lm_decodes=0	out=3a83d0323170	spec=none	env=PGRN_LAYER_MAJOR=1 PGRN_EVICT=decay PGRN_BUFFERED=1

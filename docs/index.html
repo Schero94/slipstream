@@ -32,7 +32,7 @@
   "@type": "SoftwareApplication",
   "name": "Slipstream",
   "url": "https://schero94.github.io/slipstream/",
-  "softwareVersion": "0.6.0",
+  "softwareVersion": "0.6.1",
   "downloadUrl": "https://github.com/Schero94/slipstream/releases/latest",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS 11+ (Apple Silicon), Linux (headless node)",
@@ -241,8 +241,13 @@
 
 <section style="padding-top:44px;padding-bottom:44px">
   <div class="wrap rv" style="padding:24px;border:1px solid var(--line2);border-radius:16px;background:linear-gradient(135deg,rgba(57,192,255,.08),rgba(255,157,47,.05))">
-    <div class="eyebrow">New in v0.6.0</div>
-    <p class="muted" style="margin:10px 0 18px;max-width:72ch"><b>0.6.0:</b> <b>Your Macs</b> <span class="amber">(experimental)</span> — your MacBook's editor can use the model running on a bigger Mac in the same network, paired with a 6-digit code, encrypted, nothing goes to the internet. We tested it on one Mac with two instances, <b>not yet between two real Macs</b> (network permission prompt, real Wi-Fi, sleep/wake). Also new: a <b>share card</b> in the Live tab that draws a picture of your own numbers (made on your Mac, nothing uploaded), and a <b>Download more RAM</b> button on this page. On a single Mac the engine, models, speeds and answers are unchanged. <a href="https://github.com/Schero94/slipstream/blob/main/docs/RELEASE_0.6.0.md" target="_blank" rel="noopener" style="color:var(--cyan)">0.6.0 notes →</a></p>
+    <div class="eyebrow">New in v0.6.1</div>
+    <h2 style="font-size:clamp(22px,2.6vw,30px);margin-top:10px">The model starts ~3.5× faster.</h2>
+    <p class="muted" style="margin:10px 0 0;max-width:72ch">Press Start and the model is ready in seconds, for everyone, with every setting: Qwen3.6-35B <b>57 s → 16 s</b>, Groot-19B <b>33 s → 9 s</b> (cold start, 36 GB M3 Pro). The check that the model file matches its expert file now reads in bigger blocks — same check, same result.</p>
+    <p class="muted" style="margin:10px 0 0;max-width:72ch">New setting <b>"Use free memory to speed up the model"</b>: macOS keeps the parts of the model that normally come from the SSD in memory, so answers come out faster — same answers. <b>Auto</b> (default) is careful: it only turns on when a lot of memory is free, so on a busy Mac it usually stays off. <b>On</b> is the fastest — with a 4 GiB cache Groot <b>13.4 → 24 tok/s</b>, Qwen3.6 <b>10.2 → 16.5–17 tok/s</b>. It hands the memory back within about a second when macOS runs short, but while it holds memory macOS may compress other apps sooner.</p>
+    <p class="muted" style="margin:10px 0 18px;max-width:72ch">Also: Groot's honest speed without it is ~14 tok/s at 4 GiB (not the 17.6 first published). Scripts that set <code>PGRN_BUFFERED</code> themselves: the meaning changed, see the notes. <a href="https://github.com/Schero94/slipstream/blob/main/docs/RELEASE_0.6.1.md" target="_blank" rel="noopener" style="color:var(--cyan)">0.6.1 notes →</a></p>
+    <div class="eyebrow">Since v0.6.0</div>
+    <p class="muted" style="margin:10px 0 18px;max-width:72ch"><b>0.6.0:</b> <b>Your Macs</b> <span class="amber">(experimental)</span> — your MacBook's editor can use the model running on a bigger Mac in the same network, paired with a 6-digit code, encrypted, nothing goes to the internet. We tested it on one Mac with two instances, <b>not yet between two real Macs</b> (network permission prompt, real Wi-Fi, sleep/wake). Also new: a <b>share card</b> in the Live tab that draws a picture of your own numbers (made on your Mac, nothing uploaded), and a <b>Download more RAM</b> button on this page. On a single Mac the engine, models, speeds and answers were unchanged from 0.5.3. <a href="https://github.com/Schero94/slipstream/blob/main/docs/RELEASE_0.6.0.md" target="_blank" rel="noopener" style="color:var(--cyan)">0.6.0 notes →</a></p>
     <div class="eyebrow">Since v0.5.3</div>
     <p class="muted" style="margin:10px 0 18px;max-width:72ch"><b>0.5.3:</b> a new model in the app — <b>Groot-19B-A3B</b>, a slimmed-down Qwen3.6 for coding agents: about a third faster on small caches (~14 tok/s at 4 GiB, ~28 at 8 GiB) and half the disk space. (Corrected: first published as 17.6 tok/s, measured with a warm file cache.) <a href="https://github.com/Schero94/slipstream/blob/main/docs/RELEASE_0.5.3.md" target="_blank" rel="noopener" style="color:var(--cyan)">0.5.3 notes →</a></p>
     <div class="eyebrow">Since v0.5.2</div>
@@ -329,6 +334,18 @@
         </tbody>
       </table></div>
       <div class="tbl-cap">Prefill of a ~30k-token agent prompt: 75 → 208 tok/s (2.7×) with ubatch 2048 + parallel I/O threads.</div>
+    </div>
+
+    <div class="rv">
+      <h3 style="margin-top:52px;font-size:19px">v0.6.1: model start, and "Use free memory to speed up the model" (4 GiB cache, cold start)</h3>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Model</th><th class="num">Model start, 0.6.0 → 0.6.1</th><th class="num">Writing speed, setting off</th><th class="num">Setting On</th></tr></thead>
+        <tbody>
+          <tr><td>Groot-19B-A3B</td><td class="num win">33 s → 9 s</td><td class="num">13.4 tok/s</td><td class="num win">24 tok/s</td></tr>
+          <tr><td>Qwen3.6-35B-A3B</td><td class="num win">57 s → 16 s</td><td class="num">10.2 tok/s</td><td class="num win">16.5–17 tok/s</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tbl-cap">36 GB M3 Pro, the app's settings, model file evicted from memory before every run, identical answers, 0 MB swap. The faster start applies to everyone. "On" uses free memory and hands it back when macOS runs short; "Auto" (default) only turns it on when a lot of memory is free, so on a busy Mac you get the "off" speed.</div>
     </div>
 
     <div class="rv">

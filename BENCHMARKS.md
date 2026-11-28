@@ -9,6 +9,10 @@ Real, reproducible numbers on a **36 GB Apple-Silicon Mac**. This is an evidence
 - The single biggest lever was **storage placement**, not a clever kernel.
 - **Coding agents (v0.5.0):** a 40k-token agent prompt is read once. Cold first prompt 137 s; a new conversation with the same agent setup 2.1 s; the first request after an app restart 2.2 s; next turn 0.8 s — all with answers identical to a fresh read (see "Agent prompts" below).
 - **Use your other Mac (v0.6, experimental):** a MacBook's editor can use a bigger Mac's model. Tested with the real model and two instances on **one** Mac: identical answers and tool calls, first word +10 ms on average (inside the model's ±50 ms jitter), 13.7 tok/s both ways, stop reaches the big Mac within 0.1 s. Not yet tested between two real Macs (Wi-Fi, permission prompt, sleep/wake) — see [`docs/USE_YOUR_OTHER_MAC.md`](docs/USE_YOUR_OTHER_MAC.md).
+- **v0.6.1:** the model **starts ~3.5× faster** (cold: Qwen3.6-35B 57 → 16 s, Groot-19B 33 → 9 s), and with the new
+  setting "Use free memory to speed up the model" = **On** it answers much faster when memory is free (4 GiB cache:
+  Groot 13.4 → 24 tok/s, Qwen3.6 10.2 → 16.5–17 tok/s, identical answers). "Auto" (default) only turns it on with a
+  lot of free memory — see "Free memory as a file cache" below.
 - The engine now also **streams correctly on Linux/CPU** — same tokens as resident, 487 vs 853 MiB. Correctness only; no tuned Linux numbers, CUDA untested.
 
 ---
@@ -328,7 +332,7 @@ date in the system prompt changes (once a day) the first new conversation costs 
 - Cache policy for small caches (app sets `PGRN_EVICT=decay` below 0.45 × sidecar size): decode
   4 GiB 9.71 → 9.93 tok/s, 6 GiB 12.14 → 12.57, 8 GiB +1 %, 10–14 GiB neutral; same output.
 
-## Free memory as a file cache, and a 3.5× faster model start (2026-11-28)
+## Free memory as a file cache, and a 3.5× faster model start (v0.6.1, 2026-11-28)
 
 What you notice: with "Use free memory to speed up the model" on, answers come out much faster when the Mac
 has memory to spare, and every model starts in seconds instead of half a minute or a minute.
@@ -338,8 +342,12 @@ settings, two runs each, identical answers in every run, 0 MB swap:
 
 | Model | Normal reads | Using free memory | Model start, before → after |
 |---|---:|---:|---:|
-| Groot-19B-A3B | 13.6 tok/s | 24.1 tok/s (+77 %) | 30–36 s → 9 s |
-| Qwen3.6-35B-A3B | 10.3 tok/s | 17.0 tok/s (+65 %) | 57 s → 16 s |
+| Groot-19B-A3B | 13.4–13.6 tok/s | 24.1–24.3 tok/s (+77–81 %) | 30–36 s → 9 s |
+| Qwen3.6-35B-A3B | 10.2–10.3 tok/s | 16.5–17.0 tok/s (+62–65 %) | 57 s → 16 s |
+
+(Ranges = the first measurement and the re-run with the final 0.6.1 engine after review fixes; "Using free memory"
+= the engine's file-cache mode switched on (`PGRN_BUFFERED=auto`, which behaves like "On" when memory pressure is normal at start). One Qwen3.6 re-run handed the memory back once during its
+last answer because macOS was compressing other apps — that answer then ran at normal speed.)
 
 - "Using free memory" = the expert file stays in macOS's file cache (`PGRN_BUFFERED`). When another app needs
   memory, the engine gives it back within about a second and runs at normal speed until things are calm again.
