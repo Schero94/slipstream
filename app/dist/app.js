@@ -190,8 +190,8 @@ const MODELS = [
     ],
     note: "note.qwen36" },
   // Groot-19B-A3B (Oct 2026): pruned Qwen3.6 for coding agents, same qwen35moe path (lookahead,
-  // compact, crop). Measured v0.5.2 (RESULTS 2026-11-28): 4 GiB 17.6 tok/s (lookahead +55 %,
-  // decay +13 %), 8 GiB ~29 tok/s, identical output in every arm, 0 swap. MTP -24 % → off.
+  // compact, crop). Measured cold (RESULTS 2026-11-28 correction): 4 GiB ~14 tok/s, 8 GiB ~28 tok/s
+  // (first runs at 17.6 had the PGRN in the macOS file cache); identical output, 0 swap. MTP -24 % → off.
   { id: "groot-19b", name: "Groot-19B-A3B (coding, fast)", subdir: "groot-19b-a3b-q4",
     repo: "GrootTeam/Groot-19B-A3B-261023-GGUF", file: "Groot-19B-A3B-261023-Q4_K_M.gguf",
     gb: 12, mtp: false, activeB: 3, spec: "none", draft: "", kv: "f16",
@@ -685,7 +685,7 @@ const I18N_EXT = {
     "models.group.rec": "Recommended for coding", "models.group.xl": "XL giants (advanced)",
     "reco.peak": "<b>Metal Peak (qualified)</b> — 14 GiB + io=4; needs ≥17 GiB free (prefer ≥22; admit ≥21.5). Measured ~18–19 tok/s warm.", "reco.fast": "Fast — needs lots of free RAM; close apps first.", "reco.aggr": "Aggressive — only with lots of free RAM, else swapping.",
     "act.prefill": "Prefill — reading the prompt", "act.decode": "Generating answer", "act.idleReady": "Ready — waiting for a request", "act.stopped": "Server stopped", "act.running": "running…", "act.tokens": "tokens",
-    "note.qwen36": "Strongest compatible coder with MTP speed.", "note.qwen30": "Smaller, no MTP — good for weaker Macs.", "note.groot": "Newer, slimmed-down Qwen3.6 for coding agents: about 60 % faster on small caches (~17 tok/s at 4 GiB). ~22 GB on disk incl. sidecar.",
+    "note.qwen36": "Strongest compatible coder with MTP speed.", "note.qwen30": "Smaller, no MTP — good for weaker Macs.", "note.groot": "Newer, slimmed-down Qwen3.6 for coding agents: about a third faster on small caches (~14 tok/s at 4 GiB). ~22 GB on disk incl. sidecar.",
     "note.deepseek": "Small & fast, lowest RAM need.",
     "note.dolphin3": "Dense 8B cybersecurity assistant (Llama 3.1 chat). Full Metal load — no PGRN streaming. Q4_K_M ≈5 GiB.",
     "note.glm": "Large, lots of disk — strong quality.",
@@ -804,7 +804,7 @@ const I18N_EXT = {
     "models.group.rec": "Empfohlen fürs Coding", "models.group.xl": "XL-Riesen (fortgeschritten)",
     "reco.peak": "<b>Metal Peak (qualifiziert)</b> — 14 GiB + io=4; braucht ≥17 GiB frei (besser ≥22; Zulassung ≥21.5). Gemessen ~18–19 tok/s warm.", "reco.fast": "Schnell — braucht viel freien RAM; erst Apps schließen.", "reco.aggr": "Aggressiv — nur bei viel freiem RAM, sonst Swapping.",
     "act.prefill": "Prefill — Prompt wird gelesen", "act.decode": "Antwort wird generiert", "act.idleReady": "Bereit — wartet auf Anfrage", "act.stopped": "Server gestoppt", "act.running": "läuft…", "act.tokens": "Tokens",
-    "note.qwen36": "Stärkster kompatibler Coder mit MTP-Speed.", "note.qwen30": "Kleiner, ohne MTP — gut für schwächere Macs.", "note.groot": "Neuerer, verschlankter Qwen3.6 für Coding-Agents: bei kleinem Cache rund 60 % schneller (~17 tok/s bei 4 GiB). ~22 GB auf der Platte inkl. Sidecar.",
+    "note.qwen36": "Stärkster kompatibler Coder mit MTP-Speed.", "note.qwen30": "Kleiner, ohne MTP — gut für schwächere Macs.", "note.groot": "Neuerer, verschlankter Qwen3.6 für Coding-Agents: bei kleinem Cache rund ein Drittel schneller (~14 tok/s bei 4 GiB). ~22 GB auf der Platte inkl. Sidecar.",
     "note.deepseek": "Klein & schnell, geringster RAM-Bedarf.",
     "note.dolphin3": "Dichtes 8B-Cybersecurity-Modell (Llama-3.1-Chat). Volllast Metal — kein PGRN-Streaming. Q4_K_M ≈5 GiB.",
     "note.glm": "Groß, viel Disk — starke Qualität.",

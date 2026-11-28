@@ -1,7 +1,7 @@
 # Slipstream 0.5.3 — a faster coding model for smaller caches
 
 The app's model list now offers **Groot-19B-A3B** (October 2026), a slimmed-down Qwen3.6 made for
-coding agents. On a Mac that can only give the model a small memory cache it writes about 60 %
+coding agents. On a Mac that can only give the model a small memory cache it writes about a third
 faster than Qwen3.6-35B, and it needs about half the disk space. The engine is unchanged from 0.5.2.
 
 Measured on an M3 Pro / 36 GB, GGUF and PGRN on the internal NVMe, llama-server with the app's
@@ -9,8 +9,8 @@ flags, swap growth 0 MB (raw data in `bench/RESULTS.md`):
 
 | Expert cache | Groot-19B-A3B | Qwen3.6-35B-A3B (for comparison) |
 |---|---:|---:|
-| 4 GiB | **~17.6 tok/s** | ~10.9 tok/s |
-| 8 GiB | **~29 tok/s** | ~15 tok/s |
+| 4 GiB | **~14 tok/s** (first published as 17.6, see correction) | ~10.9 tok/s |
+| 8 GiB | **~28 tok/s** | ~15 tok/s |
 | Disk incl. sidecar | ~22 GB | ~40 GB |
 
 - Same answers with every engine setting (lookahead on/off, cache size, cache policy).
@@ -23,6 +23,14 @@ flags, swap growth 0 MB (raw data in `bench/RESULTS.md`):
 Also: the app's compatibility note now lists the newer expert formats (Q4_0/Q5_0/Q8_0) and model
 families (LFM2.5, Mellum, Groot), and says which models cannot be streamed yet (merged gate+up
 expert tensors, e.g. Inkling-2).
+
+## Correction (2026-11-28)
+
+The first 4 GiB figure for Groot (17.6 tok/s, "about 60 % faster") was measured right after the
+model was converted, while its 10 GB expert file was still in macOS's file cache, so many reads
+came from RAM instead of the SSD. Measured cold (file cache evicted first), Groot writes
+**~14 tok/s at 4 GiB** (12.7–15.0 over five runs) and ~28 tok/s at 8 GiB — still about a third
+faster than Qwen3.6-35B at 4 GiB. Output unchanged. Details in `bench/RESULTS.md`.
 
 ## Validation
 

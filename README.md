@@ -22,7 +22,8 @@ your Mac, nothing uploaded), and "Download more RAM" on the website. The engine 
 in [`docs/RELEASE_0.6.0.md`](docs/RELEASE_0.6.0.md) and [`docs/USE_YOUR_OTHER_MAC.md`](docs/USE_YOUR_OTHER_MAC.md).
 
 **v0.5.3:** the app offers **Groot-19B-A3B**, a newer slimmed-down Qwen3.6 for coding
-agents — about 60 % faster on small caches (~17.6 tok/s at 4 GiB) and half the disk space.
+agents — about a third faster on small caches (~14 tok/s at 4 GiB, ~28 at 8 GiB) and half the disk space
+(corrected 2026-11-28: the first figure, 17.6 tok/s, was measured with the file still in macOS's file cache).
 Details in [`docs/RELEASE_0.5.3.md`](docs/RELEASE_0.5.3.md).
 
 **v0.5.2:** the first long prompt is read about 5 seconds faster (39k-token agent prompt in the app: 136 s →
@@ -229,7 +230,7 @@ Interactive tier, small active parameter counts, the daily drivers:
 | Laguna S 2.1 | 118B / 8B | DFlash speculative decoding |
 | LFM2.5-24B-A2B | 24B / 2B | verified v0.4.1, lookahead +20 % at 8 GiB |
 | JetBrains Mellum2.1-12B-A2.5B | 12B / 2.5B | verified v0.4.1, small code model, ~23 tok/s at 8 GiB |
-| Groot-19B-A3B-261023 | 19B / 3B | verified v0.5.2. A slimmed-down Qwen3.6 tuned for coding agents and tool use. Needs only ~22 GB of disk (model + sidecar), about half of Qwen3.6-35B. Answers at ~17 tok/s with a 4 GiB cache and ~29 tok/s with 8 GiB. Leave MTP off for this one |
+| Groot-19B-A3B-261023 | 19B / 3B | verified v0.5.2. A slimmed-down Qwen3.6 tuned for coding agents and tool use. Needs only ~22 GB of disk (model + sidecar), about half of Qwen3.6-35B. Answers at ~14 tok/s with a 4 GiB cache and ~28 tok/s with 8 GiB. Leave MTP off for this one |
 
 XL streaming tier, verified against mainline llama.cpp. These are 240-466 GB at Q4 and need a big fast SSD:
 

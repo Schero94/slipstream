@@ -112,6 +112,10 @@ the current state, understandable for a non-expert. A change is not done until t
 - Never commit models (`*.gguf`, `*.pgrn`), binaries, or `llama.cpp-slipstream/`.
 
 ## Lessons
+- Measure freshly converted/downloaded models COLD: pages written by pgrn-convert stay in macOS's
+  file cache and F_NOCACHE reads are served from them (2026-11-28: Groot 17.6 tok/s warm vs ~14
+  cold, published wrong). Before measuring, evict by reading > free-RAM of other files (no sudo),
+  and confirm with a second cold run.
 - Never touch system-wide settings from tests (2026-11-28: an mDNS test announced under the system
   host name, macOS treated it as a conflict and renamed the Mac's LocalHostName to "...-2").
   mDNS announcements use `slipstream-<fp>.local.`; anything needing sudo or changing system state

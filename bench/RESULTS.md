@@ -4974,3 +4974,21 @@ Regenerate key and the battery opt-in clicked through the mock.
   ctest peregrine 14/14, headless assets PASS (ripgrep 15.1.0 on PATH).
 - Artifacts: Slipstream_0.6.0_aarch64.dmg 72,366,675 B sha256 ac976b1ca343… · zip 70,814,515 B 222e6c5754f9… ·
   slipstream-node_0.6.0_macos_aarch64.tar.gz 7,221,486 B 41e72857c783….
+
+## CORRECTION: Groot-19B-A3B 4 GiB speed was measured with a warm file cache — 2026-11-28
+
+- A recheck with the identical binary (88f31072) gave 13.76 / 14.23 / 12.73 tok/s at 4 GiB
+  (Groot, decay, app regime, hash 3a83d0323170) instead of the published ~17.6.
+- Cause: the first Groot runs came right after `pgrn-convert` had written the 10 GB PGRN; those
+  pages were still in macOS's unified buffer cache, and F_NOCACHE reads are served from cached
+  pages when present (F_NOCACHE only avoids *adding* pages). Proof: `cat` the PGRN into the cache
+  → 17.94 / 19.41 tok/s; evict it (read 40 GB of other files, no sudo) → 15.02 / 14.17 tok/s.
+  8 GiB cold: 28.09 / 28.17 tok/s (nearly all experts in Slipstream's own cache, little affected).
+- Honest Groot numbers: ~14 tok/s at 4 GiB (12.7–15.0 over 5 cold runs), ~28 at 8 GiB — about a
+  third faster than Qwen3.6-35B at 4 GiB (~10.5), not 60 %. README, website, app note, release
+  notes (v0.5.3 file + GitHub release) and the share-card image corrected.
+- Qwen3.6 numbers are unaffected (its files were written long before and are read with
+  F_NOCACHE, so they were never cached). Lesson added to CLAUDE.md.
+- Side finding worth an experiment: with the whole sidecar in the file cache Groot decodes ~35 %
+  faster. macOS file-cache pages are clean and reclaimable — the opt-in PGRN_BUFFERED path
+  (buffered reads) may be a real win when RAM is free; must keep 0 MB swap (backlog).
