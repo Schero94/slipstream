@@ -5525,3 +5525,69 @@ Suites: app `cargo test` 138 passed / 1 ignored (12 new); `node app/scripts/test
   wrapper function).
 - Artifacts (release-0.6.2/, SHA256SUMS.txt): Slipstream_0.6.2_aarch64.dmg 72,402,448 B 1f0a75bfb97f… · zip 70,844,031 B
   1f12af879de5… · slipstream-node_0.6.2_macos_aarch64.tar.gz 7,220,791 B 6d5e285e5dbf….
+
+## E8 — recompute-cost-aware prompt-cache eviction — KEEP (default on, lossless) — 2026-11-29
+
+- Question (BACKLOG 4.0, from E7): at --cache-ram 1024 the slot state of a 77-token title request (190 MiB with
+  the recurrent state + checkpoints) evicted the 28.4k-token agent context (869 MiB) because eviction took the
+  oldest entry → the next agent turn read everything again (87.7 s). Evict by what a miss costs instead of by age?
+- Change (tools/server/server-slot-sched.{h,cpp}, `server_prompt_cache::alloc` / `update`):
+  - Each entry's value = its tokens × 2^(−age / 4), age = cache saves since the entry was saved or last copied
+    from (copy restore of E6 refreshes it, so the shared-system-prompt entry stays protected).
+  - Making room evicts the entries with the lowest value first (tie: older first), then puts back victims that
+    turned out not to be needed (a small entry taken before a large one that alone frees enough).
+  - A new entry never evicts an entry worth ≥ 4 × its own tokens: the new entry is not cached instead
+    (log: `not caching prompt with N tokens … it would evict an entry worth >= 4x its tokens`). Decided before
+    anything is erased, so a skipped save also keeps the obsolete prefix entries it would have replaced.
+  - Age ceiling by the half-life: a stale context loses its protection — against 77-token titles after 26
+    skipped saves, against a 3k-token chat after 4, against a context of similar size at once (two projects,
+    one fits → the older one goes, as before).
+  - `update()` (after a failed allocation lowers the limit, or the token limit) evicts by the same order.
+  - `SLIPSTREAM_CACHE_COST=0` = upstream oldest-first eviction (A/B switch, same binary).
+  - Lossless: only which cached states are kept changes; a hit restores the exact saved state.
+- Unit test `tests/test-peregrine-prompt-cache.cpp` (engine/tests, ctest `test-peregrine-prompt-cache`, no model):
+  E7 title does not evict the context (and does with the switch off); small entries still evict other small
+  entries; lowest-value victim instead of the oldest; unneeded cheap victim kept; similar-size context evicts the
+  old one at once; tie → oldest; stale context evicted after exactly 26 title saves / 4 chat saves; a skipped save
+  leaves its prefix entry cached; `update()` drops small entries first. ctest -R "peregrine|server-component" 16/16.
+- Method: `bench/fetchwall/e7_sidereq.sh` in scripts/heavy.sh, same app regime as E7 (Groot-19B-A3B Q4_K_M, GGUF +
+  PGRN from ~/Modelle, 4 GiB, Fast prompt reading, PGRN_EVICT=decay, no MTP, f16 KV), one binary (llama-server
+  2026-11-29 03:49, newer than every changed source), arms interleaved on/off, 25 s cooldown, model files dropped
+  from the page cache with `fdrop` before every run (cold). 32k runs: FILE_CHARS=80000 (T1 28,355 tokens as in E7).
+
+  | arm | --cache-ram | ctx | T1 (cold) | title | **T2 after the title** | peak RSS | swap Δ |
+  |---|---|---|---|---|---|---|---|
+  | cost on, r1 | 1024 | 32768 | 28,355 tok 86.2 s | 3.09 s | **28 / 28,402 → 1.40 s** | 8,773 MB | 0 |
+  | cost off, r1 | 1024 | 32768 | 86.2 s | 3.13 s | 28,430 / 0 → 87.44 s | 8,833 MB | 0 |
+  | cost on, r2 | 1024 | 32768 | 86.1 s | 3.18 s | **28 / 28,402 → 1.37 s** | 8,770 MB | 0 |
+  | cost off, r2 | 1024 | 32768 | 86.2 s | 3.13 s | 28,430 / 0 → 87.42 s | 8,832 MB | 0 |
+  | cost on | 1024 | 40960 | 37,407 tok 120.9 s | 3.13 s | 37,482 / 0 → 121.3 s | 8,642 MB | 0 |
+  | cost off | 1024 | 40960 | 120.2 s | 3.19 s | 37,482 / 0 → 121.3 s | 8,642 MB | 0 |
+
+  Hashes: T1 2dfa62f70a6f (32k) / 660204c33455 (40k) in all arms; T2 at 32k da4c942ac572 with reuse (= the E7 1536
+  run) vs 1c2a0a7a4848 with the full recompute (the known batch-shape near-tie from E7); 40k T2 442893ceab3b in both.
+  Server log (cost on): `not caching prompt with 77 tokens (189.946 MiB)`. T3 at 32k is ERR500 in all arms (the
+  cut-off tool call from E7, unchanged).
+- 40k at 1024 is not fixed and cannot be by eviction order: the 37.4k state is 1,046 MiB, larger than the whole
+  cache ("exceeds cache size limit, skipping"). The app gives such Macs 1536 since 0.6.2 (E7).
+- No regression at the default 2048 (Qwen3.6-35B-A3B Q4, ~/Modelle, cold, app regime):
+  E6 cost on: C1 37,407 tok 129.7 s · C2 26 tok **1.6 s** (copy restore, "entry kept") · C3 22.1 s · fc14398b032c /
+  86b8ff31ee95; cost off: 129.8 / 1.6 / 22.0 s, same hashes. E4 (LM=1) cost on: S1 132.0 s, S2 33 tok **2.0 s**,
+  a9f8c4863784 / c4062b92a557. E5 cost on: S1 131.4 s, save 0.45 s, restore 0.28 s, S2 2.1 s, c4062b92a557.
+  All identical to the earlier runs; swap Δ 0 everywhere.
+- Critic self-check — a coding agent alternating two projects (two ~28k contexts, ~870 MiB each) + title requests,
+  `--parallel 1`. Simulated in the unit test with the real cache code (E7 sizes, 150 MiB + 0.0253 MiB/token,
+  28 events, 19 agent turns after each project's first):
+  - 1024: one context fits. Each project switch re-reads (unavoidable; same as before); titles no longer cost the
+    context. 11 / 19 turns re-read vs 13 oldest-first.
+  - 1536: one context + titles fit; 11 / 19 vs 11 (titles were already fine here, E7) — no change.
+  - 2048: both contexts + one title fit, the second title used to push out a context: 0 / 19 vs 1.
+  - Pinning: a stale huge context cannot block the cache forever — its value halves every 4 saves, so it yields to
+    a new similar-size context at once, to a 3k chat after 4 saves, to titles after 26 (each skipped save costs only
+    a re-read of a prompt ≤ ¼ of the protected one's tokens).
+  - Not covered (idea for later): protecting the entry the incoming request is about to load would make the
+    1024 alternation keep one project warm; the cache does not see the incoming request at save time today.
+- Verdict: **KEEP, default on.** At 1024 the turn after a side request goes 87.4 s → 1.4 s (2 reps each, identical
+  outputs, 0 swap); unchanged where the old rule already worked; 0 extra RAM. Practical reach: Macs or settings where
+  the agent context fits the cache but context + side-request state does not (1024 up to ~32k, 1536 ~52–60k, 2048
+  ~80–90k tokens on this model). engine_sync --verify PASS.

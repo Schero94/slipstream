@@ -83,6 +83,10 @@ Never edit files while a build is compiling them (it produces mixed binaries).
   external disk), no saved value = Auto; an exported PGRN_BUFFERED wins for window starts (logged + UI note), a
   paired Mac's StartModel is clamped to the host's setting. Cold-measure with `bench/fetchwall/pagecache/evict.py`
   (uses `fdrop`).
+- `SLIPSTREAM_CACHE_COST=0` — llama-server prompt cache back to upstream oldest-first eviction. Default (since
+  2026-11-29, E8): entries are evicted by value = tokens × 2^(−age/4 saves), lowest first, and a new entry never evicts
+  one worth ≥ 4× its tokens (it is skipped instead), so a side request (title) cannot push out an agent context. Lossless.
+  `SLIPSTREAM_PROMPT_COPY=0` disables the E6 copy restore.
 - `PGRN_STEER=<bonus>` — cache-steered routing (Cache-Prior arXiv 2412.00099 / CECAR
   2611.20119 / PSR 2610.34721): bonus on resident experts' *selection* probability,
   mask snapshotted at ubatch start (deterministic); mixing weights stay unbiased. Lossy.
