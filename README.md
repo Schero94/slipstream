@@ -14,7 +14,14 @@ It ships as a Mac app with the engine bundled inside. Download the `.dmg`, drag 
 
 > “…it's quite terrible to have everybody have a bunch of the world's limited supply of DRAM sitting in their own computer…” ([source](https://www.xda-developers.com/sam-altman-says-its-quite-terrible-that-people-have-ram-in-their-pcs-during-a-shortage/)) — and weeks later: “I want people to have a lot of RAM.” ([source](https://www.pcgamer.com/hardware/memory/i-want-to-be-clear-i-want-people-to-have-a-lot-of-ram-says-sam-altman-weeks-after-seeming-to-say-the-opposite/)) — Sam Altman. We picked the second one, without buying any: **[⬇ Download more RAM](https://github.com/Schero94/slipstream/releases/latest)**.
 
-**New in v0.6.2:** **safer one-click editor setup** for Kilo Code / OpenCode. Slipstream never overwrites a
+**New in v0.6.3:** **coding agents keep their context better when memory is tight.** Slipstream keeps the
+agent's long prompt in memory so the next turn starts almost at once. When that memory is small, the engine now keeps
+what is expensive to read again: a short side request (the editor naming the chat) no longer pushes the agent's context
+out (1 GB prompt memory, 32k context: next turn **1.4 s instead of 87 s**), and when you switch between two projects
+the one you come back to stays ready (**~1.2 s instead of ~87 s**, 61 % less re-reading). Same answers, no extra
+memory. Measured with Groot-19B-A3B on a 36 GB M3 Pro. Details in [`docs/RELEASE_0.6.3.md`](docs/RELEASE_0.6.3.md).
+
+**v0.6.2:** **safer one-click editor setup** for Kilo Code / OpenCode. Slipstream never overwrites a
 config it can't read (comments, a typo) — it shows the settings to copy instead — and saves the previous file as
 `.slipstream-bak` before every change. Your key order and symlinks stay; later updates only change the limits, never
 the model you picked. Older versions could replace an unreadable config completely: if you used "Set up" with a

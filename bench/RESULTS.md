@@ -5614,3 +5614,74 @@ Suites: app `cargo test` 138 passed / 1 ignored (12 new); `node app/scripts/test
   E7 (1024 MiB, ctx 32768) rep 2: T2 1.38 s and now T3 1.38 s too (the old T3 ERR500 was a
   truncated tool call sent back by the script); hashes as E8.
 - Invalid run: summary.tsv label e8f-cost-cr1536-r1 (script still sent truncated tool calls).
+
+## 0.6.3 release gate — PASS — 2026-11-29
+
+- Engine changed since 0.6.2 (prompt-cache cost-aware eviction 47eb2e6, protect the incoming entry + token limit up
+  front 636e1bd). build-static rebuilt inside scripts/heavy.sh after touching all 112 Slipstream-changed tree files
+  (51 owned + 61 patched): llama-server 05:28:08 (sha256 a713165449f6…), llama-pgrn-convert 05:28:09 (49a2851cda04… =
+  0.6.1/0.6.2, deterministic), 15 test-peregrine binaries incl. test-peregrine-prompt-cache 05:28:16 + test-server-component;
+  newest source 05:27:14 (the touch), no file in the tree (excl. build*/.git) newer than llama-server; otool -L system
+  frameworks + /usr/lib only. engine_sync.sh --verify PASS (exit 0; engine/ and the seams patch unchanged by the sync).
+  ctest -R "peregrine|server-component" 16/16.
+- Regime: app flags (compact slots, io 8, lookahead on, no MTP, f16 KV, -fa on, --jinja), 4 GiB, PGRN_EVICT=decay,
+  PGRN_BUFFERED unset (Auto on this Mac), SLIPSTREAM_CACHE_COST unset (= default on). Qwen3.6-35B-A3B Q4 (E4/E5/E6/
+  toolchoice, -c 40960, --cache-ram 2048, LM=1) cold via pagecache/evict.py (fdrop + 8 GiB filler → 0.0 % / 0.0 %);
+  Groot-19B-A3B Q4_K_M (E7/E8) cold via pagecache/fdrop, fincore 0.0 % / 0.0 %; 25 s cooldown; models from ~/Modelle.
+  Script: scratchpad gate063.sh; raw rows in results/summary.tsv (label gate063*).
+
+| run | first long prompt | reuse | other | output hashes | swap Δ |
+|---|---:|---:|---|---|---:|
+| E4 (LM=1) | S1 39,517 tok 131.9 s | S2 33 tok 1.8 s | — | a9f8c4863784 / c4062b92a557 | 0 |
+| E6 | C1 37,407 tok 130.1 s | C2 26 tok 1.5 s | C3 (date changed) 21.6 s | fc14398b032c / 86b8ff31ee95 / 86b8ff31ee95 | −16 MB |
+| E5 (LM=1) | S1 131.9 s | S2 33 tok 2.1 s | save 0.68 s, restore 0.30 s, 1026 MB | a9f8c4863784 / c4062b92a557 | 0 |
+| E7 cr 1024, ctx 32768 | T1 28,355 tok 86.3 s | **T2 after title 28 / 28,402 → 1.44 s**, T3 1.44 s | title 3.12 s | 2dfa62f70a6f / da4c942ac572 (T3 ERR500 as in E7/E8) | 0 |
+| E8 two projects, cr 1536 | A1 85.6 s, B1 82.4 s | A2/A3/A4 1.35 / 1.11 / 1.20 s | B2/B3 84.3 / 84.2 s (re-read); later turns 55,448 re-read tok / 172.2 s | per-turn = E8 follow-up (55758a9d1d40 … 246bae27b16e) | 0 |
+
+- toolchoice_smoke.sh: null / auto / required → list_dir {"path":"src"}; named read_file → **read_file** {"path":"src"};
+  none → no tool call — identical to the 0.6.1 gate.
+- All hashes = the 0.6.1 gate and the E8 runs; E8 later-turn totals identical to the E8 follow-up (55,448 tokens,
+  171.9–172.0 s there). Peak RSS E4 10,473 MB, E7 8,769 MB, E8 10,641 MB. System swap 2377 → 2361 MB over the gate.
+
+## 0.6.3 release artifacts — bundle verification — 2026-11-29
+
+- 0.6.3 = engine prompt-cache cost-aware eviction (47eb2e6) + protect the incoming entry / token limit up front (636e1bd)
+  + docs; app unchanged since 0.6.2 (`git diff a44cddf -- app crates` empty). Version 0.6.3 in Cargo.toml, app
+  Cargo.toml, tauri.conf.json, both lockfiles (`cargo update -w --offline`: 10 / 11 workspace entries, same set as 0.6.2).
+- Staging: llama-server / pgrn-convert copied from the gated build-static (a713165449f6… / 49a2851cda04…). MLX parts
+  checked against the v0.6.2 release zip (`gh release download v0.6.2 -p '*.zip'`, sha 1f12af879de5… = the 0.6.2 table):
+  omlx-pgrn diff -rq identical (excl. __pycache__), uv + libpgrn_host.dylib cmp-identical, runtime-manifest.json identical.
+  apply_omlx_overlays.sh, __pycache__ removed (resources and target/release/resources), test_staged_resources_complete.py
+  4/4. `cargo tauri build` in scripts/heavy.sh (log ../tauri_build_063.log).
+- DMG: hdiutil verify VALID; mounted codesign --deep --strict OK (adhoc,runtime); CFBundleShortVersionString/CFBundleVersion
+  0.6.3; 479 files under Contents/Resources (list identical to the 0.6.2 app); 16/16 runtime components; 0 __pycache__/.pyc;
+  0 Ollama; 5 Mach-O all arm64; llama-server otool system frameworks + /usr/lib only, sha a713165449f6 = build-static;
+  Info.plist NSLocalNetworkUsageDescription + NSBonjourServices ["_slipstream._udp"], de.lproj/InfoPlist.strings lint OK with
+  the key. diff -r vs the 0.6.2 app (from its zip): Info.plist, peregrine-control, llama-server, CodeResources.
+- Embedded frontend: tauri-codegen brotli asset 8fb4ea306d1b… (peregrine-control-a33d1d55…/out) occurs byte-for-byte in the
+  mounted peregrine-control and decompresses to exactly app/dist/app.js (9a80cba422be… = 0.6.2).
+- Bundled-engine smoke from the mounted DMG (scratchpad bundle_smoke063.sh = the 0.6.2 script; app flags, 4 GiB,
+  PGRN_LAYER_MAJOR=1 PGRN_EVICT=decay, no MTP, PGRN_BUFFERED unset = Auto at 19.2 GiB free+inactive; cold: evict.py →
+  0.0 % / 0.0 %, 25 s; models from ~/Modelle):
+
+| model | load | decode tok/s | prefill tok/s | out | peak RSS | swap Δ |
+|---|---:|---:|---:|---|---:|---:|
+| Qwen3.6-35B-A3B | 15.4 s | 10.79 | 24.9 | 38b5b06864f1 | 8959 MB | 0 |
+| Groot-19B-A3B | 8.5 s | 14.71 | 36.5 | 3a83d0323170 | 7603 MB | 0 |
+
+  Hashes = 0.6.2/0.6.1/0.6.0/0.5.3. Single reps.
+- P2P smoke with the shipped binaries (scratchpad p2p_smoke.sh, unchanged): slipstream-node 0.6.3 from the extracted tarball +
+  llama-server from the DMG (Groot, 4 GiB) on 127.0.0.1:18080, QUIC /ip4/127.0.0.1/udp/19003 (pair --show-code on loopback,
+  share --no-announce, use --no-discovery; 0 announce lines in pair, share announced=false). Wrong code refused; pair 35 ms;
+  trust lists show Slipstream 0.6.3. Chat direct vs forwarder identical (ad82971f6fd4, 78 tokens, stop). No token 401, wrong
+  token 401, token 200; POST /slots/0?action=save → 403. revoke: revoked_disconnect, B unpaired_by_peer and exited; A trust
+  list empty. Swap Δ 0; no process left, ports 18080/18081, UDP 19003 free; LocalHostName unchanged by this run.
+- App from the DMG (open -n, osascript quit): quit in 0.17 s; 8080/8081 free while running and after; nothing left running.
+- Zip (ditto -c -k --sequesterRsrc --keepParent from the mounted app): unpacks byte-identical (diff -r), codesign OK. Node:
+  `cargo build --release -p p2p-node` in heavy.sh, slipstream-node 0.6.3 arm64 (SystemConfiguration, CoreFoundation, /usr/lib;
+  adhoc linker-signed); tarball layout identical to 0.6.2 (docs/deploy files cmp-identical to the 0.6.2 package).
+- Tests: workspace 340/340, Tauri 138/138 + 1 ignored, Python 44/44 (+2 subtests, uvx pytest app/scripts), UI contracts
+  10/10, ctest "peregrine|server-component" 16/16, headless assets PASS (ripgrep 15.1.0 binary from the scratchpad on PATH;
+  `rg` in the agent shell is a wrapper function).
+- Artifacts (release-0.6.3/, SHA256SUMS.txt): Slipstream_0.6.3_aarch64.dmg 72,406,407 B a0045dcfbd95… · zip 70,849,771 B
+  691e34d4e775… · slipstream-node_0.6.3_macos_aarch64.tar.gz 7,217,865 B 2a8f186d6839….

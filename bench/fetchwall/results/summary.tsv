@@ -655,3 +655,14 @@ e8tp e8f-cost-cr1536-v2-r2 cache_ram=1536 swap_delta_mb=0 peak_rss_mb=10641
 e8tp e8f-off-cr1536-v2-r2 cache_ram=1536 swap_delta_mb=0 peak_rss_mb=9770
 20261129-052243	e7	label=e8f-cost-cr1024-c32k-r2	cache_ram=1024	T1_prompt_n=28355	T1_ttft_s=86.2	TITLE_prompt_n=67	TITLE_ttft_s=3.12	T2_prompt_n=28	T2_cache_n=28402	T2_ttft_s=1.38	T3_prompt_n=28	T3_cache_n=28402	T3_ttft_s=1.38	T1_out=2dfa62f70a6f	T2_out=da4c942ac572	T3_out=ERR500
 e7 e8f-cost-cr1024-c32k-r2 cache_ram=1024 swap_delta_mb=0 peak_rss_mb=8770
+20261129-053014	e4	label=gate063	S1_prompt_n=39517	S1_ttft_s=131.9	B_prompt_n=23	S2_prompt_n=33	S2_cache_n=39476	S2_ttft_s=1.8	S1_out=a9f8c4863784	S2_out=c4062b92a557
+e4 gate063 peak_rss_mb=10473 swap_delta_mb=0
+20261129-053335	e6	label=gate063	C1_prompt_n=37407	C1_ttft_s=130.1	C2_prompt_n=26	C2_cache_n=4406	C2_ttft_s=1.5	C3_prompt_n=4432	C3_cache_n=0	C3_ttft_s=21.6	C1_out=fc14398b032c	C2_out=86b8ff31ee95	C3_out=86b8ff31ee95
+e6 gate063 swap_delta_mb=-16.00
+20261129-053739	e5	label=gate063	S1_prompt_n=39517	S1_ttft_s=131.9	S1_out=a9f8c4863784	save_wall_s=0.68	save_ms=684	saved_tokens=39564	file_mb=1026	restore_wall_s=0.30	restored_tokens=39564	S2_prompt_n=33	S2_cache_n=39476	S2_ttft_s=2.1	S2_out=c4062b92a557	swap_delta_mb=0
+20261129-054227	e7	label=gate063-cr1024-c32k	cache_ram=1024	T1_prompt_n=28355	T1_ttft_s=86.3	TITLE_prompt_n=67	TITLE_ttft_s=3.12	T2_prompt_n=28	T2_cache_n=28402	T2_ttft_s=1.44	T3_prompt_n=28	T3_cache_n=28402	T3_ttft_s=1.44	T1_out=2dfa62f70a6f	T2_out=da4c942ac572	T3_out=ERR500
+e7 gate063-cr1024-c32k cache_ram=1024 swap_delta_mb=0 peak_rss_mb=8769
+20261129-054444	e8tp	label=gate063-cr1536	cache_ram=1536	seq=AtBABAtBA	later_turns_reread_tok=55448	later_turns_ttft_s=172.2	A1=28347/0/85.56s/55758a9d1d40	t1=71/0/3.08s/418c0945bff7	B1=27609/0/82.41s/144a49325b2c	A2=25/28394/1.35s/545d37f55e72	B2=27681/0/84.34s/f6c5d2e7aa4a	A3=23/28415/1.11s/7b25caed994a	t2=4/67/0.20s/418c0945bff7	B3=27700/0/84.20s/c0ec4dcb66bb	A4=19/28483/1.20s/246bae27b16e
+e8tp gate063-cr1536 cache_ram=1536 swap_delta_mb=0 peak_rss_mb=10641
+20261129-055452	srv	label=bundle063-qwen-default	cache=4	decode_tps=10.79	prompt_n=57	ttft_s=2.3	prefill_tps=24.9	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=8959	lm_decodes=0	out=38b5b06864f1	spec=none	env=PGRN_LAYER_MAJOR=1 PGRN_EVICT=decay
+20261129-055606	srv	label=bundle063-groot-default	cache=4	decode_tps=14.71	prompt_n=57	ttft_s=1.6	prefill_tps=36.5	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=7603	lm_decodes=0	out=3a83d0323170	spec=none	env=PGRN_LAYER_MAJOR=1 PGRN_EVICT=decay

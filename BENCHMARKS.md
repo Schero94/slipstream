@@ -13,6 +13,10 @@ Real, reproducible numbers on a **36 GB Apple-Silicon Mac**. This is an evidence
   setting "Use free memory to speed up the model" = **On** it answers much faster when memory is free (4 GiB cache:
   Groot 13.4 → 24 tok/s, Qwen3.6 10.2 → 16.5–17 tok/s, identical answers). "Auto" (default) only turns it on with a
   lot of free memory — see "Free memory as a file cache" below.
+- **v0.6.3:** coding agents keep their context better when memory is tight. With 1 GB prompt memory and a 32k context,
+  the next agent turn after a side request (the editor naming the chat) starts in **1.4 s instead of 87 s**; switching
+  between two projects keeps the one you come back to (**~1.2 s instead of ~87 s**, 61 % less re-reading). Same
+  answers, no extra memory — see "Agents keep their context" below.
 - The engine now also **streams correctly on Linux/CPU** — same tokens as resident, 487 vs 853 MiB. Correctness only; no tuned Linux numbers, CUDA untested.
 
 ---
@@ -356,6 +360,31 @@ last answer because macOS was compressing other apps — that answer then ran at
   the whole expert file fits in free memory plus 4 GiB; "On" is the manual choice. Details: bench/RESULTS.md.
 - The faster start comes from reading the model file in larger blocks for its identity check (8 MiB instead
   of 64 KiB); it applies to every start.
+
+## Agents keep their context when memory is tight (v0.6.3, 2026-11-29)
+
+What you notice: in a coding agent (OpenCode, Kilo Code) the next turn starts in about a second even after the
+editor sent a short side request, and when you switch back to a project you were just working on.
+
+Slipstream saves the agent's long prompt in a small "prompt memory" so the next turn does not read it again. When
+that memory was full, the engine used to throw out the **oldest** saved prompt — often the agent's big one, pushed
+out by a tiny title request or by the other project. Now it throws out what is **cheapest to read again** first,
+skips saving a tiny entry instead of evicting a big one, and never throws out the prompt the next request is about
+to use. Old entries still give way over time.
+
+Groot-19B-A3B, M3 Pro 36 GB, 4 GiB expert cache, the app's settings, cold start every run, 0 MB swap:
+
+| Situation | Before | v0.6.3 |
+|---|---:|---:|
+| 1 GB prompt memory, 28k-token agent prompt: next turn after a title request | 87.4 s | **1.4 s** |
+| 1.5 GB prompt memory, two ~28k-token projects alternating (+ titles): returning to project A | ~87 s | **~1.2 s** |
+| same, all later turns together: tokens read again / waiting time | 140,740 / 430 s | **55,448 / 172 s** (−61 %) |
+
+- Same answers in every run (identical output checksums); the cached state that is restored is exactly the saved one.
+- Limits, honestly: only one ~28k project fits in 1.5 GB next to the other, so switching **to** project B still
+  re-reads (~84 s). A prompt larger than the whole prompt memory cannot be kept (40k tokens at 1 GB); the app gives
+  20–32 GB Macs 1.5 GB since 0.6.2. With the default 2 GB on 36 GB+ Macs nothing changes in the measured runs.
+- Engine switch to turn it off: `SLIPSTREAM_CACHE_COST=0`. Raw data: bench/RESULTS.md "E8" and "E8 follow-up".
 
 ## What did *not* work (recorded honestly)
 
