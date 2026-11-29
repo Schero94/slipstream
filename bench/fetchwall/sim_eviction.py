@@ -500,12 +500,21 @@ def replay(events, pol, dstart, use_prefetch=True, validate=False, protect=False
                 for e2, f2 in misses:
                     demand(e2, f2, dec, pol.access(e2, t))
             else:
-                for e2, f2 in keys:
-                    demand(e2, f2, dec, pol.access(e2, t))
+                # one resolve per access (slot path, e.g. every no-MTP decode token): Belady must see
+                # the later accesses of the same run as future uses, so its clock is the access itself
+                for k, x in enumerate(run):
+                    if x[0] != "D":
+                        continue
+                    if isinstance(pol, Belady):
+                        pol.idx = i + k
+                    demand(x[1], x[2], dec, pol.access(x[1], t))
             i = j
         else:
             if tag == "L" and use_prefetch:
                 kick.append(e)
+            obs = getattr(pol, "observe", None)   # predictor policies (sim_predictor.py) see L/X lines
+            if obs is not None:
+                obs(tag, e, t)
             i += 1
     if kick:
         flush_kick(True)

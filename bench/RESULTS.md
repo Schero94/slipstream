@@ -5726,3 +5726,95 @@ verify only adds one token's experts — does MTP then beat no-MTP at 4–10 GiB
   experts are streamed too) and a 2-row verify that misses part of lookahead's single-token prefetch benefit. Only the
   engine-side "MTP-lite" package (head reads its 2 heaviest experts only, Colibrì #2302 / review item 17) attacks the head
   cost; it needs engine code and is the only MTP follow-up left.
+
+## Predictor headroom study — how much of Belady's headroom can a decode-time predictor capture? — NO-GO (offline) — 2026-11-29
+
+**Question** (backlog 3.0 "Multi-token expert-use predictor for eviction"): the eviction replay showed Belady at
+−30..−60 % reads vs ~−10 % for decay. Is there a predictor built only from information available at decode time
+that cuts **≥ 8 % of total SSD reads vs `PGRN_EVICT=decay` at 4 GiB**? Offline only, no engine code.
+
+**Traces (new, app regime).** The 2026-11-28 traces were MTP traces and were not kept, so `trace_eviction.sh` was
+re-run inside scripts/heavy.sh: run_arm_server.sh default = no MTP, compact slots, io 8, lookahead m = 0, engine
+default CLOCK-LRU-K, Qwen3.6-35B-A3B UD-Q4_K_XL from ~/Modelle, cold (`pagecache/fdrop` on GGUF + PGRN, fincore
+0.0 % / 0.0 %), greedy, 1000 tokens: code prompt and the 39.5k agent prompt at 4 GiB (45–46 slots/layer) and
+10 GiB (113–114). Plus two extra 4 GiB runs with `PGRN_LOOKAHEAD=14` that log the lookahead's top-22 in rank order
+(the replay still prefetches only the top-8, so the prefetch stream equals the app's). Output hashes identical
+between m = 0 and m = 14 (code e90a248a7c0e, agent b1923ef383bf) → identical demand streams; the replayed
+decay/lptok/la2 numbers of the m = 14 traces match the m = 0 traces exactly. Fidelity: the CLOCK-LRU-K replay
+reproduces every demand hit/miss and prefetch outcome of the new traces (0 mismatches). Swap Δ ≤ 0 MB in all runs.
+
+**Simulator** `bench/fetchwall/sim_predictor.py` (reuses sim_eviction.py's replay: pins, lookahead kick, resolve
+order). Every predictor policy = decay (h16) + lp whose victim choice is overridden: victim = unpinned resident with
+the lowest (predicted?, decayed count, last use) → predicted experts go last, the rest falls back to decay.
+Two fixes found on the way (both in the sim, not the engine): (1) `sim_eviction.decode_start_index()` treats runs of
+≥ 4 groups of 8 experts as prefill io windows — which is what every **no-MTP** decode token looks like — so it put
+the decode split at ~60 % of the run (133k instead of 317k decode accesses); sim_predictor uses "decode = last 990
+tokens per layer" instead (`--decode-tokens`). The 2026-11-28 no-MTP numbers in the kick-free section used all-phase
+reads and are unaffected. (2) Without MTP every access is its own resolve (slot path); Belady's clock was the end of the
+run, so it did not see later accesses of the same token as future uses. `replay()` now advances Belady's clock per
+access on the slot path (batch path unchanged → MTP-trace results unchanged); this makes Belady stronger here.
+
+**Results** (decode-phase SSD reads = demand misses + prefetch reads, summed over 40 layers, 990 tokens; Δ vs decay;
+raw tables incl. demand misses: `bench/fetchwall/results/predictor_headroom_20261129.md`):
+
+| policy (information used) | code 4 GiB | agent 4 GiB | code 10 GiB | agent 10 GiB |
+|---|---:|---:|---:|---:|
+| clox-k4 (engine default), total reads | 131,035 (+3.2 %) | 135,625 (+8.1 %) | 44,606 (−5.2 %) | 40,542 (−3.2 %) |
+| **decay** (app at ≤ 8 GiB), total reads | **127,000** | **125,412** | **47,041** | **41,896** |
+| (2) persistence: used in the last 2 / 4 tokens | −0.3 / +0.5 % | +0.3 / +2.0 % | 0.0 / 0.0 % | 0.0 / 0.0 % |
+| (3) decay + prefetch credit 1 (prefetch insert counts as a use) | −2.2 % | −1.3 % | −6.9 % | −6.4 % |
+| lptok: lp kept through the token's own demand (see below) | −3.8 % | −4.0 % | −3.0 % | −3.0 % |
+| (1) lookahead-T: protect the top-8 sets of the last 2 / 4 tokens | −5.2 / −4.8 % | −4.1 / −2.5 % | −4.8 / −5.9 % | −4.6 / −5.5 % |
+| (1) lookahead-T + ranks 9–22 (top-22 of the last 2 tokens, m = 14 trace) | −6.4 % | −4.5 % | — | — |
+| best realistic combination found (la2r22 / la1r22) | **−6.4 %** | **−4.9 %** | −6.9 % (pfc1) | −6.4 % (pfc1) |
+| oracle: exact use of the next 1 / 2 / 4 tokens, decay beyond | −5.5 / −9.0 / −14.1 % | −5.5 / −8.7 / −13.9 % | −3.6 / −5.6 / −8.8 % | −3.7 / −5.4 / −8.1 % |
+| oracle: exact next 8 / 16 / 32 tokens | −21.6 / −31.2 / −36.0 % | −22.1 / −30.9 / −34.3 % | −13.8 / −21.5 / −31.9 % | −12.7 / −19.8 / −30.1 % |
+| (5) noisy Belady, 10 / 30 / 50 / 70 % of next-use estimates wrong | −30.7 / −20.2 / −13.5 / −6.4 % | −26.8 / −15.5 / −8.5 / −2.1 % | −39.4 / −22.7 / −16.5 / −9.5 % | −41.9 / −28.1 / −21.6 / −12.5 % |
+| (5) 16-token oracle with 10 / 20 / 30 % of the in-horizon bits flipped | −19.5 / −12.5 / −8.2 % | −19.4 / −12.3 / −7.8 % | −14.1 / −9.8 / −6.8 % | −13.3 / −9.3 / −6.6 % |
+| Belady (clairvoyant, may bypass prefetch) | −36.9 % | −35.1 % | −47.6 % | −47.1 % |
+
+Predictor quality, decode, per (layer, token) (`--stats`; code / agent, identical at 4 and 10 GiB because routing
+does not depend on the cache):
+
+| predictor → target | precision | recall |
+|---|---:|---:|
+| lookahead top-8 (next layer's router on this layer's input) → same token | 78.0 / 78.2 % | 78.0 / 78.2 % |
+| experts used at token t → token t+1 (persistence, 8 experts) | 36.5 / 34.7 % | 36.5 / 34.7 % |
+| used in the last 16 tokens (~55 experts) → token t+1 | 11.0 / 10.8 % | 74.7 / 75.4 % |
+| lookahead ranks 9–22 of token t → token t+1 | 9.8 / 9.9 % | 17.1 / 17.3 % |
+| lookahead top-8 mispredictions at t → used in t+1 | 14.9 % | — |
+| co-occurrence L → L+1, top-8, online counts → same token | 42.0 / 47.1 % | (same) |
+| co-occurrence L → L+2 ("two-step"), top-8 → same token | 41.1 / 46.4 % | (same) |
+
+(Base rate: 8 of 256 experts = 3.1 % per expert per token.)
+
+**Findings.**
+1. **Foresight is what Belady has, and decode-time signals don't reach past one token.** An exact oracle for the next
+   token is worth only −5.5 % at 4 GiB; ≥ 8 % needs *exact* knowledge of the next 2 tokens (−8.7..−9.0 %), and the
+   paper's "~16 tokens" foresight gives −31 %. Every realistic signal is far below exact even for one token: the
+   experts of token t predict token t+1 with 35–37 % precision, the extra lookahead ranks with ~10 %.
+2. **How accurate would a predictor have to be?** Ranking all residents by next use (noisy Belady), ≤ ~50 % wrong
+   estimates still beat decay by ≥ 8 % at 4 GiB; a 16-token in/out predictor needs ≤ ~30 % flipped bits. Nothing
+   available at decode time is close: the best long-horizon signal (recency/frequency) is what decay already uses.
+3. **Lookahead-T (1)** captures what a one-token oracle captures (la2 −5.2 / −4.1 % vs hor1 −5.5 / −5.5 %), and the
+   extra ranks 9–22 add 0.4–1.2 pp. Most of its gain is **not prediction**: `lptok` (−3.8 / −4.0 %) shows it comes from a
+   gap in today's lp: the lookahead kick for layer L runs *before* `batch_begin(L)`, which releases the lp pins, and
+   without MTP every expert is resolved one by one, so an early miss of the token can evict a just-prefetched expert
+   (decayed count 0 → first victim) that the same token needs a few accesses later.
+4. **Persistence (2)** adds nothing over decay (it is the same recency signal). **Two-step lookahead (4)**: the traces
+   hold only top-k ids (no hidden-state scores for L+2), so its recall was estimated from co-occurrence: L→L+2 is
+   only ~1 pp below L→L+1 (41 vs 42 %), but co-occurrence is far below the hidden-state lookahead (42 vs 78 %), so a
+   real two-step router score would sit somewhere below 78 %. It predicts the *same token's* set, so it can only buy
+   prefetch lead time (latency), never fewer reads; it does not address the eviction headroom.
+5. **Decay at 10 GiB**: the replay reads +3..+5 % more than CLOCK-LRU-K (consistent with the −1.0 % A/B and the app's
+   0.45 × PGRN cut-off). Decay + prefetch credit 1 (pfc1) would make decay ≈ CLOCK-LRU-K − 2..3 % there.
+
+**Verdict: NO-GO for a multi-token expert-use predictor.** The best decode-time predictor found reaches −6.4 % (code) /
+−4.9 % (agent) total reads vs decay at 4 GiB, below the 8 % bar, and most of that is the lp-scope fix, not prediction.
+Belady's headroom exists, but it is foresight of 2–16+ tokens with ≥ 50–70 % accuracy, which neither the router
+lookahead, token persistence, frequency/recency, nor layer co-occurrence provide. Spin-off (small, separate backlog row):
+keep the lookahead kick's protection through the token's demand phase (lptok / la2) — −3.8..−5.2 % reads at 4 GiB in
+replay, cheap and lossless, but needs its own A/B (2026-11-28: −8..−11 % replayed reads became +2..3.5 % decode tok/s).
+Recording: code e90a248a7c0e / agent b1923ef383bf, 6 runs, decode 8.63 / 8.14 tok/s @4 GiB and 15.62 / 13.73 @10 GiB
+(tracing on), ×0.5 with m = 14 (22-wide prefetch, and a replay job ran concurrently; trace only, not a speed number). Traces (≈ 70 MB, not committed) are reproducible
+with `scripts/heavy.sh bench/fetchwall/trace_eviction.sh OUTDIR` (+ `PGRN_LOOKAHEAD=14` for the ranked ones).
