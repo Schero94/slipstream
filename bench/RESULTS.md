@@ -5464,3 +5464,64 @@ https://opencode.ai/config.json, https://app.kilo.ai/config.json.
 
 Suites: app `cargo test` 138 passed / 1 ignored (12 new); `node app/scripts/test_*.mjs` 10/10 ok;
 `cargo test --workspace` 340 passed, 0 failed.
+
+## 0.6.2 release artifacts — bundle verification — 2026-11-29
+
+- 0.6.2 = app-only: editor profile hygiene (3c6e5cf: timeouts, real limits, small_model local, --cache-ram 1536 on
+  20–32 GB Macs per E7), editor config merge safety (af49404: no rewrite on parse errors, .slipstream-bak backup, key
+  order, symlinks, limits_only re-patch), page-cache tooltip numbers (74d92c8) + docs. Version 0.6.2 in Cargo.toml, app
+  Cargo.toml, tauri.conf.json, both lockfiles (`cargo update -w --offline`: 10 / 11 workspace entries, same set as 0.6.1).
+- Engine unchanged: `git diff v0.6.1 -- engine patches apply.sh` empty; build-static llama-server 2026-11-28 23:31:18
+  (4a4b746632b1…), llama-pgrn-convert 23:31:20 (49a2851cda04…) = the 0.6.1 gate binaries; no file in llama.cpp-slipstream
+  (excluding build*/.git) newer than llama-server; engine_sync.sh --verify PASS, engine/ and the patch unchanged by it.
+  (engine/ files carry later mtimes from the 0.6.1 sync copy; content = tree, proven by --verify.)
+- Staging: staged llama-server / pgrn-convert already = build-static (sha above). MLX parts checked against the v0.6.1
+  release zip (`gh release download v0.6.1 -p '*.zip'`, sha 99b09c0efaec… = the 0.6.1 table): omlx-pgrn diff -rq
+  identical (excl. __pycache__), runtime-manifest.json identical. apply_omlx_overlays.sh, __pycache__ removed (resources
+  and target/release/resources), test_staged_resources_complete.py 4/4. `cargo tauri build` in scripts/heavy.sh (log
+  ../tauri_build_062.log).
+- DMG: hdiutil verify VALID; mounted codesign --deep --strict OK (adhoc,runtime); CFBundleShortVersionString/CFBundleVersion
+  0.6.2; 479 files under Contents/Resources (list identical to the 0.6.1 app); 16/16 runtime components; 0 __pycache__/.pyc;
+  0 Ollama; 5 Mach-O all arm64; llama-server otool system frameworks + /usr/lib only; Info.plist NSLocalNetworkUsageDescription
+  + NSBonjourServices ["_slipstream._udp"], de.lproj/InfoPlist.strings lint OK with the key. diff -r vs the 0.6.1 app
+  (from its zip): only Info.plist and peregrine-control (llama-server, pgrn-convert, omlx, CodeResources identical).
+- Embedded frontend: tauri-codegen brotli assets (peregrine-control-0fc349c50c88…/out/tauri-codegen-assets 8fb4ea30….js,
+  77bf42a7….html) occur byte-for-byte in the mounted peregrine-control; the .js decompresses to exactly app/dist/app.js
+  (9a80cba422be…) with be.cfgNotJson, agent.copySnippet, agent.backup, agent.symlinkKey (EN+DE) and 4 × limits_only; the .html
+  has the same id=/data-i18n= set as app/dist/index.html. peregrine-control contains `.slipstream-bak`, config_not_json,
+  config_unreadable, headerTimeout, chunkTimeout, small_model, editor_patch.json (the "limits_only" literal is compiled into an
+  inline compare, not found by strings — the frontend sends it).
+- Bundled-engine smoke from the mounted DMG (scratchpad bundle_smoke062.sh = the 0.6.1 script, default arm only; app flags,
+  4 GiB, PGRN_LAYER_MAJOR=1 PGRN_EVICT=decay, no MTP, PGRN_BUFFERED unset = Auto at 19.7 GiB free+inactive; cold: evict.py →
+  0.0 % / 0.0 %, 25 s; models from ~/Modelle):
+
+| model | load | decode tok/s | prefill tok/s | out | peak RSS | swap Δ |
+|---|---:|---:|---:|---|---:|---:|
+| Qwen3.6-35B-A3B | 15.6 s | 11.00 | 25.9 | 38b5b06864f1 | 8959 MB | 0 |
+| Groot-19B-A3B | 8.5 s | 14.61 | 35.6 | 3a83d0323170 | 7602 MB | 0 |
+
+  Hashes = 0.6.1/0.6.0/0.5.3. Single reps.
+- Editor-patch smoke (TEMP HOME only): a temporary test module (scratchpad editor_smoke062.rs) appended to main.rs, run with
+  `cargo test --release release_smoke_062` in heavy.sh with HOME = SMOKE_HOME = scratchpad/smokehome and SLIPSTREAM_P2P_DIR
+  inside it, then main.rs restored (sha256 -c OK, git diff empty). It calls the real `patch_kilo_config` /
+  `editor_config_snippet`: kilo.jsonc with a `//` comment + trailing comma → Err "[config_not_json file=kilo.jsonc] …",
+  file byte-identical, no .slipstream-bak, snippet produced; plain opencode.json (theme, provider.other, autoupdate) → merged,
+  key order theme/provider/autoupdate then $schema/model/small_model, provider.other kept, peregrine options timeout 1800000 /
+  headerTimeout 600000 / chunkTimeout 600000, limit 40960 / 8192, small_model peregrine/slipstream, backup = previous file
+  byte-for-byte, both 0600. Real ~/.config/kilo/kilo.jsonc mtime unchanged (Jul 25 19:18); ~/.config/opencode does not exist.
+  Not the GUI click path.
+- P2P smoke with the shipped binaries (scratchpad p2p_smoke.sh, unchanged): slipstream-node 0.6.2 from the extracted tarball +
+  llama-server from the DMG (Groot, 4 GiB) on 127.0.0.1:18080, QUIC /ip4/127.0.0.1/udp/19003 (pair --show-code on loopback,
+  share --no-announce, use --no-discovery; 0 announce lines in pair, share announced=false). Wrong code refused; pair 40 ms;
+  trust lists show Slipstream 0.6.2. Chat direct vs forwarder identical (ad82971f6fd4, 78 tokens, stop). No token 401, wrong
+  token 401, token 200; POST /slots/0?action=save → 403. revoke: revoked_disconnect in 3 ms, B unpaired_by_peer and exited; A
+  trust list empty. Swap Δ 0; no process left, ports 18080/18081, UDP 19003 free; LocalHostName unchanged by this run.
+- App from the DMG (open -n, osascript quit): quit in 0.18 s; 8080/8081 free while running and after; nothing left running.
+- Zip (ditto -c -k --sequesterRsrc --keepParent from the mounted app): unpacks byte-identical (diff -r), codesign OK. Node:
+  `cargo build --release -p p2p-node` in heavy.sh, slipstream-node 0.6.2 arm64 (SystemConfiguration, CoreFoundation, /usr/lib;
+  adhoc linker-signed); tarball layout identical to 0.6.1 (docs/deploy files cmp-identical to the 0.6.1 package).
+- Tests: workspace 340/340, Tauri 138/138 + 1 ignored, Python 44/44 (+2 subtests, uvx pytest), UI contracts 10/10, ctest
+  peregrine 14/14, headless assets PASS (ripgrep 14.1.1 binary from the scratchpad on PATH; `rg` in the agent shell is a
+  wrapper function).
+- Artifacts (release-0.6.2/, SHA256SUMS.txt): Slipstream_0.6.2_aarch64.dmg 72,402,448 B 1f0a75bfb97f… · zip 70,844,031 B
+  1f12af879de5… · slipstream-node_0.6.2_macos_aarch64.tar.gz 7,220,791 B 6d5e285e5dbf….

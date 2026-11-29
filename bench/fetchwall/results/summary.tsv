@@ -620,3 +620,5 @@ e7 groot-cr1024-c32k cache_ram=1024 swap_delta_mb=0 peak_rss_mb=8835
 e7 groot-cr1536-c32k cache_ram=1536 swap_delta_mb=0 peak_rss_mb=8960
 20261129-020503	e7	label=groot-cr1024-c32k-r2	cache_ram=1024	T1_prompt_n=28355	T1_ttft_s=86.1	TITLE_prompt_n=67	TITLE_ttft_s=3.07	T2_prompt_n=28430	T2_cache_n=0	T2_ttft_s=87.68	T3_prompt_n=28430	T3_cache_n=0	T3_ttft_s=87.68	T1_out=2dfa62f70a6f	T2_out=1c2a0a7a4848	T3_out=ERR500
 e7 groot-cr1024-c32k-r2 cache_ram=1024 swap_delta_mb=0 peak_rss_mb=8835
+20261129-023510	srv	label=bundle062-qwen-default	cache=4	decode_tps=11.00	prompt_n=57	ttft_s=2.2	prefill_tps=25.9	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=8959	lm_decodes=0	out=38b5b06864f1	spec=none	env=PGRN_LAYER_MAJOR=1 PGRN_EVICT=decay
+20261129-023623	srv	label=bundle062-groot-default	cache=4	decode_tps=14.61	prompt_n=57	ttft_s=1.6	prefill_tps=35.6	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=7602	lm_decodes=0	out=3a83d0323170	spec=none	env=PGRN_LAYER_MAJOR=1 PGRN_EVICT=decay
