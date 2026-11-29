@@ -18,3 +18,8 @@ conversation cannot block the memory forever.
 
 Same answers as before (identical output), no extra memory. Engine switch to turn it off:
 `SLIPSTREAM_CACHE_COST=0`. Details: bench/RESULTS.md, E8.
+
+- **Switching between two projects keeps both warm where possible.** When the server saves the
+  conversation you leave, it no longer throws away the one you are switching to. Measured with two
+  alternating 28k-token agent projects and title requests (1.5 GB prompt memory): returning to a
+  project starts in about 1.2 s instead of ~87 s, 61 % less re-reading, same answers.

@@ -5591,3 +5591,26 @@ Suites: app `cargo test` 138 passed / 1 ignored (12 new); `node app/scripts/test
   outputs, 0 swap); unchanged where the old rule already worked; 0 extra RAM. Practical reach: Macs or settings where
   the agent context fits the cache but context + side-request state does not (1024 up to ~32k, 1536 ~52–60k, 2048
   ~80–90k tokens on this model). engine_sync --verify PASS.
+
+## E8 follow-up — protect the entry the next request loads; token limit decided up front — KEEP — 2026-11-29
+
+- Critic of 47eb2e6: the outgoing save (prompt_save → alloc → evict_by_cost) ran before the load
+  and could evict the very entry the incoming request matches; the token limit was enforced only
+  after a full state copy; age ticked per save (shrinks the half-life with --parallel).
+- Fix (tools/server/server-slot-sched.{h,cpp}, server-context.cpp): update_prompt_cache finds the
+  entry the task will load (find_better) and passes it as `keep` — never evicted, never dropped as
+  obsolete; if room needs it, the outgoing save is skipped ("it would evict the entry the next
+  request loads"). Token overflow decided in alloc with the same cost rule (limit_tokens_est shared
+  with update()). Age ticks once per request (tick()). Near-duplicate valuing not done (backlog).
+- Unit test (test-peregrine-prompt-cache): incoming entry kept + save skipped; aged copy-restore
+  source kept; token limit up front (no copy-then-evict); no aging without tick. Simulation, two
+  projects + titles, turns that re-read their context (of 19): 1024 MiB 11 → 8 (upstream 13),
+  1536 MiB 11 → 8 (upstream 11), 2048 MiB 0 → 0 (upstream 1). ctest peregrine|server-component 16/16.
+- Real model (Groot 4 GiB, app regime, cold via fdrop, new bench/fetchwall/e8_twoproj.sh: A, title,
+  B, A, B, A, title, B, A; only complete tool calls are sent back): later turns at 1536 MiB —
+  cost on: 55,448 re-read tokens / 172.0 s and 55,448 / 171.9 s (A2–A4 1.1–1.4 s; B2/B3 still
+  re-read ~84 s); SLIPSTREAM_CACHE_COST=0: 140,740 / 429.6 s and 140,740 / 430.2 s. −61 % re-read
+  tokens, −258 s waiting; per-turn hashes identical across all four runs; swap 0; peak 9.8–10.6 GB.
+  E7 (1024 MiB, ctx 32768) rep 2: T2 1.38 s and now T3 1.38 s too (the old T3 ERR500 was a
+  truncated tool call sent back by the script); hashes as E8.
+- Invalid run: summary.tsv label e8f-cost-cr1536-r1 (script still sent truncated tool calls).

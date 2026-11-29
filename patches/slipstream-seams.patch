@@ -5392,7 +5392,7 @@ index c1a0f4dca..ccbd60722 100644
      // note: must be signed - they are subtracted before the later ones are set
      int64_t t_start       = 0;
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index a9040260c..dfeba4fd1 100644
+index a9040260c..b35e89da9 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -6,6 +6,7 @@
@@ -5403,7 +5403,26 @@ index a9040260c..dfeba4fd1 100644
  #include "server-task.h"
  #include "server-queue.h"
  #include "server-realtime.h"
-@@ -434,6 +435,24 @@ struct server_slot {
+@@ -348,7 +349,8 @@ struct server_slot {
+ 
+     server_prompt prompt;
+ 
+-    bool prompt_save(server_prompt_cache & prompt_cache) const {
++    // keep (Slipstream): the cache entry the incoming request will load, never evicted by this save
++    bool prompt_save(server_prompt_cache & prompt_cache, const server_prompt_cache_state * keep = nullptr) const {
+         if (prompt.tokens.size() == 0) {
+             return false;
+         }
+@@ -363,7 +365,7 @@ struct server_slot {
+         SRV_TRC(" - saving prompt with length %d, total state size = %.3f MiB (draft: %.3f MiB)\n",
+                 (int) prompt.tokens.size(), cur_size / (1024.0 * 1024.0), cur_size_dft / (1024.0 * 1024.0));
+ 
+-        auto * cur = prompt_cache.alloc(prompt, cur_size_tgt, cur_size_dft);
++        auto * cur = prompt_cache.alloc(prompt, cur_size_tgt, cur_size_dft, keep);
+         if (cur == nullptr) {
+             return false;
+         }
+@@ -434,6 +436,24 @@ struct server_slot {
      int64_t t_print_last = 0;
      int32_t n_gen_last = 0;
  
@@ -5428,7 +5447,7 @@ index a9040260c..dfeba4fd1 100644
      void reset() {
          SLT_DBG(*this, "%s", "\n");
  
-@@ -456,6 +475,7 @@ struct server_slot {
+@@ -456,6 +476,7 @@ struct server_slot {
          generated_token_probs.clear();
          json_schema = json();
  
@@ -5436,7 +5455,7 @@ index a9040260c..dfeba4fd1 100644
          task_prev = std::move(task);
          task.reset();
  
-@@ -607,6 +627,10 @@ struct server_slot {
+@@ -607,6 +628,10 @@ struct server_slot {
              n_draft_max = std::min(n_draft_max, n_remaining() - 1);
          }
  
@@ -5447,7 +5466,7 @@ index a9040260c..dfeba4fd1 100644
          SLT_DBG(*this, "max possible draft: %d\n", n_draft_max);
  
          return n_draft_max;
-@@ -788,9 +812,43 @@ struct server_slot {
+@@ -788,9 +813,43 @@ struct server_slot {
                  "      total time = %10.2f ms / %5d tokens\n",
                  t_prompt_total + t_gen_total, (int) (stats.n_prompt_processed + stats.n_gen));
  
@@ -5492,7 +5511,7 @@ index a9040260c..dfeba4fd1 100644
  
          SLT_INF(*this,
                  "  graph reallocs = %10d    / %5d        (same size) / (changed size)\n",
-@@ -1099,6 +1157,33 @@ private:
+@@ -1099,6 +1158,33 @@ private:
  
      llama_context * ctx_tgt = nullptr;
  
@@ -5526,7 +5545,7 @@ index a9040260c..dfeba4fd1 100644
      server_batch batch;
  
      llama_model   * model_dft = nullptr;
-@@ -1338,6 +1423,10 @@ private:
+@@ -1338,6 +1424,10 @@ private:
              return false;
          }
  
@@ -5537,7 +5556,7 @@ index a9040260c..dfeba4fd1 100644
          vocab = llama_model_get_vocab(model_tgt);
  
          try {
-@@ -1347,6 +1436,20 @@ private:
+@@ -1347,6 +1437,20 @@ private:
              return false;
          }
  
@@ -5558,7 +5577,7 @@ index a9040260c..dfeba4fd1 100644
          n_ctx = llama_n_ctx(ctx_tgt);
  
          add_bos_token = llama_vocab_get_add_bos(vocab);
-@@ -1358,6 +1461,7 @@ private:
+@@ -1358,6 +1462,7 @@ private:
  
              {
                  common_params params_dft = common_base_params_to_speculative(params_base);
@@ -5566,7 +5585,7 @@ index a9040260c..dfeba4fd1 100644
  
                  // progress callback
                  params_dft.load_progress_callback           = load_progress_callback;
-@@ -1519,7 +1623,10 @@ private:
+@@ -1519,7 +1624,10 @@ private:
                  spec.reset(common_speculative_init(params_base.speculative, params_base.n_parallel));
              } catch (const std::exception & e) {
                  SRV_ERR("failed to initialize speculative decoding context: %s\n", e.what());
@@ -5578,7 +5597,7 @@ index a9040260c..dfeba4fd1 100644
                      return false;
                  }
              }
-@@ -1551,6 +1658,8 @@ private:
+@@ -1551,6 +1659,8 @@ private:
              slot.mem.init(ctx_tgt, ctx_dft);
              slot.spec    = spec.get();
              slot.n_ctx   = n_ctx_slot();
@@ -5587,7 +5606,7 @@ index a9040260c..dfeba4fd1 100644
  
              slot.mctx                   = mctx;
              slot.prompt.tokens.has_mtmd = mctx != nullptr;
-@@ -1630,6 +1739,8 @@ private:
+@@ -1630,6 +1740,8 @@ private:
              SRV_TRC("%s", "use `--cache-ram 0` to disable the prompt cache\n");
  
              prompt_cache = std::make_unique<server_prompt_cache>(params_base.cache_ram_mib, n_ctx);
@@ -5596,7 +5615,57 @@ index a9040260c..dfeba4fd1 100644
          } else {
              SRV_TRC("%s", "prompt cache is disabled - use `--cache-ram N` to enable it\n");
          }
-@@ -2329,7 +2440,9 @@ private:
+@@ -1825,7 +1937,8 @@ private:
+     }
+ 
+     // save idle slots (except id_slot_keep) to the prompt cache; with a unified KV cache, also clear them
+-    void cache_idle_slots(int32_t id_slot_keep = -1) {
++    // keep (Slipstream): the cache entry a pending restore needs, never evicted by these saves
++    void cache_idle_slots(int32_t id_slot_keep = -1, const server_prompt_cache_state * keep = nullptr) {
+         if (!params_base.cache_idle_slots) {
+             return;
+         }
+@@ -1834,7 +1947,7 @@ private:
+             if (slot.id != id_slot_keep && !slot.is_processing()) {
+                 SLT_TRC(slot, "%s", "saving idle slot to prompt cache\n");
+ 
+-                if (slot.prompt_save(*prompt_cache)) {
++                if (slot.prompt_save(*prompt_cache, keep)) {
+                     SLT_DBG(slot, "%s", "__TEST_TAG_CACHE_IDLE_SLOT__\n");
+                     prompt_cache->update();
+                 }
+@@ -1853,17 +1966,27 @@ private:
+ 
+         const int64_t t_start = ggml_time_us();
+ 
+-        slot.prompt_save(*prompt_cache);
+-
+         const auto lora = get_task_lora(task);
+ 
++        // Slipstream: one age tick per request, and the entry this task will load is protected from
++        // the outgoing save (the save is skipped if it cannot make room without it)
++        prompt_cache->tick();
++        const auto entry_to_load = [&]() -> const server_prompt_cache_state * {
++            int lcp = 0;
++            bool keep_entry = false;
++            const auto it = prompt_cache->find_better(slot.prompt, task.tokens, lora, lcp, &keep_entry);
++            return it != prompt_cache->states.cend() ? &*it : nullptr;
++        };
++
++        slot.prompt_save(*prompt_cache, entry_to_load());
++
+         if (!slot.prompt_load(*prompt_cache, task.tokens, lora)) {
+             slot.prompt_clear();
+ 
+             // with a unified KV cache, the restore can fail because idle slots still hold the cells it needs
+             // the cache entry is kept on failure, so free those slots and retry once
+             if (params_base.kv_unified && params_base.cache_idle_slots) {
+-                cache_idle_slots(slot.id);
++                cache_idle_slots(slot.id, entry_to_load());
+ 
+                 SLT_INF(slot, "%s", "retrying prompt restore after clearing idle slots\n");
+ 
+@@ -2329,7 +2452,9 @@ private:
          queue_results.send(std::move(res));
      }
  
@@ -5607,7 +5676,7 @@ index a9040260c..dfeba4fd1 100644
          auto res = std::make_unique<server_task_result_cmpl_partial>();
  
          res->id    = slot.task->id;
-@@ -2339,7 +2452,7 @@ private:
+@@ -2339,7 +2464,7 @@ private:
              res->is_progress        = true;
              res->progress.total     = slot.task->n_tokens();
              res->progress.cache     = slot.stats.n_prompt_cached;
@@ -5616,7 +5685,7 @@ index a9040260c..dfeba4fd1 100644
              res->progress.time_ms   = slot.stats.t_elapsed_us() / 1000;
          }
          if (is_begin) {
-@@ -2387,6 +2500,8 @@ private:
+@@ -2387,6 +2512,8 @@ private:
      void send_final_response(server_slot & slot) {
          auto res = std::make_unique<server_task_result_cmpl_final>();
  
@@ -5625,7 +5694,7 @@ index a9040260c..dfeba4fd1 100644
          res->id      = slot.task->id;
          res->id_slot = slot.id;
  
-@@ -2980,6 +3095,17 @@ private:
+@@ -2980,6 +3107,17 @@ private:
      // returns false to decline the task, it is offered again after the decode is done
      bool process_single_task(server_task && task, bool is_yielding) {
          // while yielding, an encode / decode is running and only reading the server state is safe
@@ -5643,7 +5712,7 @@ index a9040260c..dfeba4fd1 100644
          if (is_yielding && task.type != SERVER_TASK_TYPE_METRICS && task.type != SERVER_TASK_TYPE_SLOT_GET) {
              SRV_DBG("decoding, decline task, id_task = %d\n", task.id);
              return false;
-@@ -3175,7 +3301,9 @@ private:
+@@ -3175,7 +3313,9 @@ private:
                              n_idle_slots++;
                          }
  
@@ -5654,7 +5723,7 @@ index a9040260c..dfeba4fd1 100644
                      }
                      SRV_DBG("n_idle_slots = %d\n", n_idle_slots);
  
-@@ -3417,6 +3545,60 @@ private:
+@@ -3417,6 +3557,60 @@ private:
          }
      }
  
@@ -5715,7 +5784,7 @@ index a9040260c..dfeba4fd1 100644
      void abort_all_slots(const std::string & reason) {
          for (auto & slot : slots) {
              if (slot.is_processing()) {
-@@ -3427,6 +3609,7 @@ private:
+@@ -3427,6 +3621,7 @@ private:
      }
  
      // @ngxson : for debugging only
@@ -5723,7 +5792,7 @@ index a9040260c..dfeba4fd1 100644
      int64_t t_pre_decode  = 0;
      int64_t t_decode      = 0;
      int64_t t_post_decode = 0;
-@@ -3622,6 +3805,18 @@ private:
+@@ -3622,6 +3817,18 @@ private:
                  llama_synchronize(ctx_tgt);
  #endif
  
@@ -5742,7 +5811,7 @@ index a9040260c..dfeba4fd1 100644
                  if (ok) {
                      // move the head of the batch forward with the number of tokens we just processed
                      off_next = off + n_tokens;
-@@ -3896,6 +4091,45 @@ private:
+@@ -3896,6 +4103,45 @@ private:
              });
          }
  
@@ -5788,7 +5857,7 @@ index a9040260c..dfeba4fd1 100644
          // make checkpoints if needed
          iterate(drafting, [&](server_slot & slot) {
              auto & draft = slot.spec_draft;
-@@ -4279,6 +4513,9 @@ private:
+@@ -4279,6 +4525,9 @@ private:
                          slot.stats.n_prompt_cached    = n_past;
                          slot.stats.n_prompt_processed = 0;
  
@@ -5798,7 +5867,7 @@ index a9040260c..dfeba4fd1 100644
                          metrics.add_prompt_cached(n_past);
  
                          slot.prompt.tokens.keep_first(n_past);
-@@ -4651,6 +4888,35 @@ private:
+@@ -4651,6 +4900,35 @@ private:
              }
          }
  
@@ -5834,7 +5903,7 @@ index a9040260c..dfeba4fd1 100644
          bool has_output = false;
          for (int i = off; i < off + batch.view.size(); ++i) {
              has_output |= batch.tokens[i].output;
-@@ -4659,12 +4925,94 @@ private:
+@@ -4659,12 +4937,94 @@ private:
          // yield to the queue, so we can still handle metrics tasks while decoding
          // note: the sync is done here too, so that the wait is also covered by the yield
          int ret = 0;
@@ -5929,7 +5998,7 @@ index a9040260c..dfeba4fd1 100644
  
          if (ret != 0) {
              {
-@@ -4685,7 +5033,12 @@ private:
+@@ -4685,7 +5045,12 @@ private:
                      err = "Compute error.";
                  }
  
@@ -5943,7 +6012,7 @@ index a9040260c..dfeba4fd1 100644
  
                  if (!err.empty()) {
                      SRV_ERR("%s off = %d, n_batch = %d, ret = %d\n", err.c_str(), off, n_batch, ret);
-@@ -4717,6 +5070,15 @@ private:
+@@ -4717,6 +5082,15 @@ private:
          } else {
              // success, apply batch metrics
              metrics_post_decode(off, batch.view.size(), has_output);
@@ -5959,7 +6028,7 @@ index a9040260c..dfeba4fd1 100644
          }
  
          // TODO: avoid restoring the draft context and re-evaluating the drafted tokens when not needed [TAG_SPEC_AVOID_DRAFT_REEVAL]
-@@ -4859,6 +5221,10 @@ private:
+@@ -4859,6 +5233,10 @@ private:
                  slot.stats.update_prompt_last();
                  slot.t_print_last = t_now;
                  slot.n_gen_last = 0;
@@ -5971,7 +6040,7 @@ index a9040260c..dfeba4fd1 100644
  
              slot.stats.update_gen_last();
 diff --git a/tools/server/server-slot-sched.cpp b/tools/server/server-slot-sched.cpp
-index 526a144c3..18825e4a6 100644
+index 526a144c3..9c2a49cba 100644
 --- a/tools/server/server-slot-sched.cpp
 +++ b/tools/server/server-slot-sched.cpp
 @@ -5,6 +5,7 @@
@@ -5982,7 +6051,17 @@ index 526a144c3..18825e4a6 100644
  
  //
  // server_prompt
-@@ -107,12 +108,43 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
+@@ -81,7 +82,8 @@ size_t server_prompt_cache::n_tokens() const {
+     return res;
+ }
+ 
+-server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & prompt, size_t state_size_tgt, size_t state_size_dft) {
++server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & prompt, size_t state_size_tgt, size_t state_size_dft,
++                                                       const server_prompt_cache_state * keep) {
+     // first check if the current state is contained fully in the cache
+     for (auto it = states.begin(); it != states.end(); ++it) {
+         const int cur_lcp_len = it->prompt.tokens.get_common_prefix(prompt.tokens);
+@@ -107,12 +109,66 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
          return nullptr;
      }
  
@@ -5994,34 +6073,57 @@ index 526a144c3..18825e4a6 100644
 +    for (const auto & state : states) {
 +        const int len = state.prompt.tokens.get_common_prefix(prompt.tokens);
 +
++        // Slipstream: the entry the incoming request loads is not obsolete (it is about to be used)
++        if (cost_evict && &state == keep) {
++            continue;
++        }
+ 
+-        if (len == (int) it->prompt.tokens.size() && are_lora_equal(it->prompt.lora, prompt.lora)) {
+-            SRV_TRC(" - removing obsolete cached prompt with length %d\n", len);
 +        if (len == (int) state.prompt.tokens.size() && are_lora_equal(state.prompt.lora, prompt.lora)) {
 +            contained.push_back(&state);
 +        }
 +    }
 +
 +    if (cost_evict) {
-+        clock++;
-+
-+        // Slipstream: make room by recompute cost; if that would evict an entry worth much more than
-+        // the new one (an agent context vs. a title request), skip caching the new one instead.
-+        // Decided before anything is erased, so a skipped save leaves the cache untouched.
-+        if (limit_size > 0) {
-+            size_t size_kept = 0;
-+            for (const auto & state : states) {
-+                if (std::find(contained.begin(), contained.end(), &state) == contained.end()) {
-+                    size_kept += state.size();
-+                }
++        // Slipstream: make room by recompute cost, for the byte and the token limit; if that would evict
++        // an entry worth much more than the new one (an agent context vs. a title request), or the entry
++        // the incoming request is about to load (a certain hit, while the outgoing state is only
++        // speculative), skip caching the new one instead. Decided before anything is erased or copied,
++        // so a skipped save leaves the cache untouched and update() has nothing left to evict.
++        size_t size_kept   = 0;
++        size_t tokens_kept = 0;
++        for (const auto & state : states) {
++            if (std::find(contained.begin(), contained.end(), &state) == contained.end()) {
++                size_kept   += state.size();
++                tokens_kept += state.prompt.tokens.size();
 +            }
-+            const size_t free_bytes = size_kept + state_size_new > limit_size ? size_kept + state_size_new - limit_size : 0;
-+            const double protect = (double) cost_ratio * std::max<size_t>(1, prompt.tokens.size());
- 
--        if (len == (int) it->prompt.tokens.size() && are_lora_equal(it->prompt.lora, prompt.lora)) {
--            SRV_TRC(" - removing obsolete cached prompt with length %d\n", len);
-+            if (!evict_by_cost(free_bytes, 0, protect, contained)) {
-+                SRV_WRN(" - not caching prompt with %zu tokens (%.3f MiB): it would evict an entry worth >= %.0fx its tokens\n",
-+                        prompt.tokens.size(), state_size_new / (1024.0 * 1024.0), (double) cost_ratio);
++        }
++        const size_t n_new = prompt.tokens.size();
++
++        const size_t free_bytes = limit_size > 0 && size_kept + state_size_new > limit_size ? size_kept + state_size_new - limit_size : 0;
++
++        size_t free_tokens = 0;
++        if (limit_tokens > 0) {
++            const size_t lim = limit_tokens_est(size_kept + state_size_new, tokens_kept + n_new);
++            if (n_new > lim) {
++                SRV_WRN(" - prompt with %zu tokens exceeds the cache token limit %zu, skipping\n", n_new, lim);
 +                return nullptr;
 +            }
++            free_tokens = tokens_kept + n_new > lim ? tokens_kept + n_new - lim : 0;
++        }
++
++        const double protect = (double) cost_ratio * std::max<size_t>(1, n_new);
++
++        if ((free_bytes > 0 || free_tokens > 0) && !evict_by_cost(free_bytes, free_tokens, protect, contained, keep)) {
++            if (keep && evict_by_cost(free_bytes, free_tokens, protect, contained, nullptr, true)) {
++                SRV_WRN(" - not caching prompt with %zu tokens (%.3f MiB): it would evict the entry the next request loads (%zu tokens)\n",
++                        n_new, state_size_new / (1024.0 * 1024.0), keep->prompt.tokens.size());
++            } else {
++                SRV_WRN(" - not caching prompt with %zu tokens (%.3f MiB): it would evict an entry worth >= %.0fx its tokens\n",
++                        n_new, state_size_new / (1024.0 * 1024.0), (double) cost_ratio);
++            }
++            return nullptr;
 +        }
 +    }
 +
@@ -6031,7 +6133,7 @@ index 526a144c3..18825e4a6 100644
  
              it = states.erase(it);
          } else {
-@@ -120,7 +152,7 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
+@@ -120,7 +176,7 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
          }
      }
  
@@ -6040,7 +6142,7 @@ index 526a144c3..18825e4a6 100644
          // make room before allocating the new vectors to avoid breaching the limit
          while (!states.empty() && size() + state_size_new > limit_size) {
              SRV_WRN(" - making room for prompt cache entry, removing oldest entry (size = %.3f MiB)\n",
-@@ -161,10 +193,111 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
+@@ -161,10 +217,123 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
          },
      });
  
@@ -6055,8 +6157,17 @@ index 526a144c3..18825e4a6 100644
 +    return (double) state.prompt.tokens.size() * std::exp2(-age / std::max(1e-3f, cost_half_life));
 +}
 +
++size_t server_prompt_cache::limit_tokens_est(size_t bytes, size_t tokens) const {
++    // average size per token
++    const float size_per_token = std::max<float>(1.0f, float(bytes) / (std::max<size_t>(1, tokens)));
++
++    // dynamically increase the token limit if it can fit in the memory limit
++    return limit_size > 0 ? std::max<size_t>(limit_tokens, limit_size/size_per_token) : limit_tokens;
++}
++
 +bool server_prompt_cache::evict_by_cost(size_t free_bytes, size_t free_tokens, double protect_value,
-+                                        const std::vector<const server_prompt_cache_state *> & freed) {
++                                        const std::vector<const server_prompt_cache_state *> & freed,
++                                        const server_prompt_cache_state * keep, bool dry_run) {
 +    size_t got_bytes  = 0;
 +    size_t got_tokens = 0;
 +    for (const auto * state : freed) {
@@ -6069,7 +6180,7 @@ index 526a144c3..18825e4a6 100644
 +    std::vector<cand> cands;
 +    size_t idx = 0;
 +    for (auto it = states.begin(); it != states.end(); ++it, ++idx) {
-+        if (std::find(freed.begin(), freed.end(), &*it) != freed.end()) {
++        if (&*it == keep || std::find(freed.begin(), freed.end(), &*it) != freed.end()) {
 +            continue;
 +        }
 +        const double v = entry_value(*it);
@@ -6093,6 +6204,9 @@ index 526a144c3..18825e4a6 100644
 +    }
 +    if (got_bytes < free_bytes || got_tokens < free_tokens) {
 +        return false;
++    }
++    if (dry_run) {
++        return true;
 +    }
 +
 +    // keep the most valuable victims that turned out not to be needed (a small entry taken before a
@@ -6153,7 +6267,7 @@ index 526a144c3..18825e4a6 100644
      // a prompt made with another lora config is cleared before the new one starts, so it counts as empty
      const bool is_empty = prompt.tokens.empty() || lora_should_clear_cache(prompt.lora, lora_new);
  
-@@ -176,6 +309,8 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
+@@ -176,6 +345,8 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
      SRV_TRC(" - looking for better prompt, base f_keep = %.3f, f_sim = %.3f\n", f_keep_best, f_sim_best);
  
      auto it_best = states.cend();
@@ -6162,7 +6276,7 @@ index 526a144c3..18825e4a6 100644
  
      // find the most similar cached prompt, that would also preserve the most context
      for (auto it = states.cbegin(); it != states.cend(); ++it) {
-@@ -193,13 +328,25 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
+@@ -193,13 +364,25 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
  
          // don't trash large prompts
          if (f_keep_cur < 0.25f) {
@@ -6191,7 +6305,7 @@ index 526a144c3..18825e4a6 100644
  
              it_best = it;
          }
-@@ -208,20 +355,25 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
+@@ -208,20 +391,25 @@ std::list<server_prompt_cache_state>::const_iterator server_prompt_cache::find_b
      if (it_best != states.cend()) {
          SRV_TRC(" - found better prompt with f_keep = %.3f, f_sim = %.3f\n", f_keep_best, f_sim_best);
      }
@@ -6219,7 +6333,7 @@ index 526a144c3..18825e4a6 100644
  
      // an empty erase gives a mutable iterator to the same entry, its prompt is moved out below
      const auto it_best = states.erase(it_found, it_found);
-@@ -264,9 +416,20 @@ bool server_prompt_cache::load(server_prompt & prompt, const server_tokens & tok
+@@ -264,9 +452,20 @@ bool server_prompt_cache::load(server_prompt & prompt, const server_tokens & tok
              SRV_DBG("%s", "__TEST_TAG_PROMPT_CACHE_FULL_RESTORE__\n");
          }
  
@@ -6242,7 +6356,7 @@ index 526a144c3..18825e4a6 100644
  
          SRV_TRC("slot %d: prompt cache restore took %.2f ms\n", id_slot, (ggml_time_us() - t_start) / 1000.0);
      }
-@@ -276,10 +439,17 @@ bool server_prompt_cache::load(server_prompt & prompt, const server_tokens & tok
+@@ -276,20 +475,28 @@ bool server_prompt_cache::load(server_prompt & prompt, const server_tokens & tok
  
  void server_prompt_cache::update() {
      if (limit_size > 0) {
@@ -6263,9 +6377,12 @@ index 526a144c3..18825e4a6 100644
          }
      }
  
-@@ -289,7 +459,12 @@ void server_prompt_cache::update() {
-     // dynamically increase the token limit if it can fit in the memory limit
-     const size_t limit_tokens_cur = limit_size > 0 ? std::max<size_t>(limit_tokens, limit_size/size_per_token) : limit_tokens;
+-    // average size per token
+-    const float size_per_token = std::max<float>(1.0f, float(size()) / (std::max<size_t>(1, n_tokens())));
+-
+-    // dynamically increase the token limit if it can fit in the memory limit
+-    const size_t limit_tokens_cur = limit_size > 0 ? std::max<size_t>(limit_tokens, limit_size/size_per_token) : limit_tokens;
++    const size_t limit_tokens_cur = limit_tokens_est(size(), n_tokens());
  
 -    if (limit_tokens > 0) {
 +    if (limit_tokens > 0 && cost_evict) {
@@ -6278,7 +6395,7 @@ index 526a144c3..18825e4a6 100644
              SRV_WRN(" - cache token limit (%zu, est: %zu) reached, removing oldest entry (size = %.3f MiB)\n",
                      limit_tokens, limit_tokens_cur, states.front().size() / (1024.0 * 1024.0));
 diff --git a/tools/server/server-slot-sched.h b/tools/server/server-slot-sched.h
-index f1be0fe2f..30968d0fd 100644
+index f1be0fe2f..27f2378fd 100644
 --- a/tools/server/server-slot-sched.h
 +++ b/tools/server/server-slot-sched.h
 @@ -3,6 +3,8 @@
@@ -6317,27 +6434,42 @@ index f1be0fe2f..30968d0fd 100644
      }
  
      std::list<server_prompt_cache_state> states;
-@@ -91,6 +103,19 @@ struct server_prompt_cache {
+@@ -91,16 +103,43 @@ struct server_prompt_cache {
      // in tokens, 0 = no limit
      size_t limit_tokens = 0;
  
 +    // Slipstream: recompute-cost-aware eviction (SLIPSTREAM_CACHE_COST=0 = upstream oldest-first).
 +    // An entry is worth its tokens (what a miss costs to read again), halved every
-+    // `cost_half_life` saves since it was last used, so a stale context loses its weight.
-+    // Making room evicts the entries worth least first; a new entry never evicts one worth
-+    // >= cost_ratio x its own tokens: the new entry is not cached instead.
++    // `cost_half_life` ticks (requests that update the cache) since it was last used, so a stale
++    // context loses its weight. Making room (bytes and tokens, decided in alloc() before anything is
++    // erased or copied) evicts the entries worth least first; a new entry never evicts one worth
++    // >= cost_ratio x its own tokens, nor the entry `keep` that the incoming request is about to
++    // load: the new entry is not cached instead.
 +    bool     cost_evict     = true;
 +    float    cost_ratio     = 4.0f;
 +    float    cost_half_life = 4.0f;
-+    uint64_t clock          = 0; // +1 per save attempt
++    uint64_t clock          = 0; // +1 per tick()
++
++    // Slipstream: advance the age clock, once per request that updates the cache (not per save, so
++    // idle-slot and child-slot saves of one request do not shorten the half-life)
++    void tick() { clock++; }
 +
 +    // recompute value of an entry now (Slipstream)
 +    double entry_value(const server_prompt_cache_state & state) const;
 +
++    // Slipstream: the token limit update() enforces for a cache holding `bytes` / `tokens`
++    size_t limit_tokens_est(size_t bytes, size_t tokens) const;
++
      size_t size() const;
  
      size_t n_tokens() const;
-@@ -100,7 +125,9 @@ struct server_prompt_cache {
+ 
+-    server_prompt_cache_state * alloc(const server_prompt & prompt, size_t state_size_main, size_t state_size_drft);
++    // keep (Slipstream): the cached entry the incoming request will load (find_better on the slot's
++    // prompt and the new tokens), never evicted to make room; nullptr if none
++    server_prompt_cache_state * alloc(const server_prompt & prompt, size_t state_size_main, size_t state_size_drft,
++                                      const server_prompt_cache_state * keep = nullptr);
+ 
      // the cached state that is a better starting point than `prompt` for `tokens_new`, states.end() if none
      // lcp: the common prefix of that state with `tokens_new`
      // lora_new: the lora config of the new prompt, the states made with another config are skipped
@@ -6348,17 +6480,19 @@ index f1be0fe2f..30968d0fd 100644
  
      bool has_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new) const;
  
-@@ -108,6 +135,13 @@ struct server_prompt_cache {
+@@ -108,6 +147,15 @@ struct server_prompt_cache {
      bool load(server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, llama_context * ctx_tgt, llama_context * ctx_dft, int32_t id_slot);
  
      void update();
 +
 +private:
-+    // Slipstream: evict entries (cheapest value first, never one in `keep`) so that at least
++    // Slipstream: evict entries (cheapest value first, never `keep`) so that at least
 +    // `free_bytes` / `free_tokens` are released; the entries in `freed` count as already released.
-+    // Entries worth >= protect_value are not evicted. Returns false and evicts nothing if impossible.
++    // Entries worth >= protect_value are not evicted. Returns false and evicts nothing if impossible;
++    // dry_run: only tell whether it is possible.
 +    bool evict_by_cost(size_t free_bytes, size_t free_tokens, double protect_value,
-+                       const std::vector<const server_prompt_cache_state *> & freed);
++                       const std::vector<const server_prompt_cache_state *> & freed,
++                       const server_prompt_cache_state * keep = nullptr, bool dry_run = false);
  };
  
  // what the scheduler needs to know about a slot

@@ -64,20 +64,38 @@ static bool has_id(const server_prompt_cache & c, int id) {
     return false;
 }
 
-static bool save(server_prompt_cache & c, const server_prompt & p, size_t size) {
-    const bool ok = c.alloc(p, size, 0) != nullptr;
+// one request that updates the cache: one age tick, then the save
+static bool save(server_prompt_cache & c, const server_prompt & p, size_t size, const server_prompt_cache_state * keep = nullptr) {
+    c.tick();
+    const bool ok = c.alloc(p, size, 0, keep) != nullptr;
     c.update();
     return ok;
 }
 
+static const server_prompt_cache_state * find_state(const server_prompt_cache & c, size_t n_tokens) {
+    for (const auto & s : c.states) {
+        if (s.prompt.tokens.size() == n_tokens) {
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
 
 // A coding agent that alternates two projects (two large contexts) and sends a title request
-// before some turns, on one slot (--parallel 1): the outgoing slot is saved when the next request
-// does not continue it, then the best cached entry is restored (a full-prefix hit moves it out).
-// Sizes follow E7 (Groot, recurrent state): ~150 MiB + 0.0253 MiB per token. Returns the agent
-// turns that had to read their whole context again (the first turn of each project excluded).
-static int simulate_two_projects(size_t limit, bool cost, int & n_turns) {
-    auto c = make_cache(limit, cost);
+// before some turns, on one slot (--parallel 1), the way server_context::update_prompt_cache does it:
+// the outgoing slot is saved when the next request does not continue it, then the best cached entry
+// is restored (a full-prefix hit moves it out). Sizes follow E7 (Groot, recurrent state): ~150 MiB +
+// 0.0253 MiB per token. Returns the agent turns that had to read their whole context again (the first
+// turn of each project excluded).
+enum sim_mode {
+    SIM_LRU,     // SLIPSTREAM_CACHE_COST=0 (upstream oldest-first)
+    SIM_COST_V1, // E8 as of 47eb2e6: no protection of the incoming entry, one tick per save
+    SIM_COST,    // now: the incoming entry is protected, one tick per request
+};
+
+static int simulate_two_projects(size_t limit, sim_mode mode, int & n_turns) {
+    auto c = make_cache(limit, mode != SIM_LRU);
     server_prompt slot;
     std::vector<server_prompt> proj;
     proj.push_back(make_prompt(1, 28000));
@@ -100,16 +118,28 @@ static int simulate_two_projects(size_t limit, bool cost, int & n_turns) {
         const size_t lcp = slot.tokens.empty() ? 0 : slot.tokens.get_common_prefix(req.tokens);
         bool hit = !slot.tokens.empty() && lcp * 2 >= slot.tokens.size();
         if (!hit) {
+            if (mode == SIM_COST) {
+                c.tick();
+            }
+            const server_prompt_cache_state * keep = nullptr;
+            if (mode == SIM_COST) {
+                int lcp_keep = 0;
+                const auto it = c.find_better(slot, req.tokens, {}, lcp_keep, nullptr);
+                keep = it != c.states.cend() ? &*it : nullptr;
+            }
             if (!slot.tokens.empty()) {
-                c.alloc(slot, size_of(slot.tokens.size()), 0);
-                c.update();
+                if (mode == SIM_COST_V1) {
+                    c.tick();
+                }
+                c.alloc(slot, size_of(slot.tokens.size()), 0, keep);
             }
             int lcp_best = 0;
-            const auto it = c.find_better(server_prompt(), req.tokens, {}, lcp_best, nullptr);
+            const auto it = c.find_better(slot, req.tokens, {}, lcp_best, nullptr);
             hit = it != c.states.cend() && lcp_best == (int) it->prompt.tokens.size();
             if (it != c.states.cend()) {
                 c.states.erase(it);
             }
+            c.update();
         }
         if (ip >= 0) {
             if (started[ip]) {
@@ -233,14 +263,95 @@ int main() {
         check(has(c, 28355) && c.states.size() == 1, "update: small entries dropped, context kept");
     }
 
+    // the outgoing save never evicts the entry the incoming request loads; it is skipped instead
+    {
+        auto c = make_cache(1024, true);
+        const auto ctx_b = make_prompt(2, 26000);
+        save(c, ctx_b, 808);
+        const auto slot_a = make_prompt(1, 28000);
+        const auto req_b  = extend(ctx_b, 400);
+        int lcp = 0;
+        const auto it = c.find_better(slot_a, req_b.tokens, {}, lcp, nullptr);
+        check(it != c.states.cend() && it->prompt.tokens.size() == 26000, "incoming: find_better picks project B's entry for B's next turn");
+        const server_prompt_cache_state * keep = it != c.states.cend() ? &*it : nullptr;
+        c.tick();
+        check(c.alloc(slot_a, 858, 0, keep) == nullptr, "incoming: saving project A would need B's entry, the save is skipped");
+        check(has(c, 26000) && c.states.size() == 1, "incoming: B's entry is still cached for the restore");
+
+        auto o = make_cache(1024, true);
+        save(o, ctx_b, 808);
+        check(save(o, slot_a, 858) && !has(o, 26000), "incoming without keep (47eb2e6): saving A evicted B's entry");
+    }
+
+    // room is made from other entries when possible: an aged copy-restore source stays
+    {
+        auto c = make_cache(1000, true);
+        save(c, make_prompt(1, 4400), 300); // shared system prompt + tools, copy-restore source
+        for (int i = 0; i < 20; i++) {
+            c.tick(); // 20 requests later, value 4400 * 2^-5 = 137.5
+        }
+        save(c, make_prompt(2, 500), 300);   // value 500 * 2^-0.25
+        const auto * src = find_state(c, 4400);
+        check(src && c.entry_value(*src) < 200.0, "aged source: its value has dropped below the small entry's");
+        check(save(c, make_prompt(3, 10000), 500, src), "aged source: new entry cached");
+        check(has(c, 4400) && !has(c, 500) && has(c, 10000), "aged source: kept (keep), the other entry evicted instead");
+
+        auto o = make_cache(1000, true);
+        save(o, make_prompt(1, 4400), 300);
+        for (int i = 0; i < 20; i++) {
+            o.tick();
+        }
+        save(o, make_prompt(2, 500), 300);
+        save(o, make_prompt(3, 10000), 500);
+        check(!has(o, 4400) && has(o, 500), "aged source without keep: it would have been the victim");
+    }
+
+    // token limit decided up front: no state buffer is allocated for an entry update() would evict
+    {
+        auto c = make_cache(0, true); // no byte limit (--cache-ram -1), token limit = n_ctx
+        c.limit_tokens = 32768;
+        check(save(c, make_prompt(1, 32700), 900), "tokens: agent context cached");
+        c.tick();
+        check(c.alloc(make_prompt(2, 77), 160, 0) == nullptr, "tokens: title is not allocated (it would evict the context)");
+        check(has(c, 32700) && c.states.size() == 1, "tokens: context kept");
+
+        c.tick();
+        check(c.alloc(make_prompt(3, 40000), 1000, 0) == nullptr, "tokens: an entry over the whole token limit is skipped");
+
+        auto d = make_cache(0, true);
+        d.limit_tokens = 32768;
+        save(d, make_prompt(1, 20000), 600);
+        save(d, make_prompt(2, 5000), 200);
+        save(d, make_prompt(3, 5000), 200);
+        d.tick();
+        const bool ok = d.alloc(make_prompt(4, 5000), 200, 0) != nullptr;
+        const size_t n_after_alloc = d.states.size();
+        check(ok && d.n_tokens() <= d.limit_tokens, "tokens: room made in alloc (" + std::to_string(d.n_tokens()) + " tokens cached)");
+        check(has(d, 20000) && !has_id(d, 2) && has_id(d, 3) && has_id(d, 4), "tokens: the cheapest (oldest 5k) entry evicted, not the 20k context");
+        d.update();
+        check(d.states.size() == n_after_alloc && has_id(d, 4), "tokens: update() evicts nothing after the alloc (no copy-then-evict)");
+    }
+
+    // one tick per request: idle-slot / child-slot saves of the same request do not age entries
+    {
+        auto c = make_cache(4096, true);
+        save(c, make_prompt(1, 28355), 869);
+        const uint64_t t0 = c.clock;
+        for (int i = 0; i < 3; i++) {
+            c.alloc(make_prompt(10 + i, 500), 200, 0); // three more slots saved in the same request
+        }
+        check(c.clock == t0 && c.entry_value(*find_state(c, 28355)) == 28355.0, "tick: saves without a tick keep the context's value");
+    }
+
     // critic scenario: two projects + titles at the three --cache-ram values the app uses
     for (size_t limit : { (size_t) 1024, (size_t) 1536, (size_t) 2048 }) {
         int n_turns = 0;
-        const int miss_cost = simulate_two_projects(limit, true, n_turns);
-        const int miss_lru  = simulate_two_projects(limit, false, n_turns);
-        std::printf("info two projects + titles at %zu MiB: %d / %d agent turns re-read their context (upstream oldest-first: %d)\n",
-                    limit, miss_cost, n_turns, miss_lru);
-        check(miss_cost <= miss_lru, "two projects at " + std::to_string(limit) + ": no more re-reads than oldest-first");
+        const int miss_cost = simulate_two_projects(limit, SIM_COST, n_turns);
+        const int miss_v1   = simulate_two_projects(limit, SIM_COST_V1, n_turns);
+        const int miss_lru  = simulate_two_projects(limit, SIM_LRU, n_turns);
+        std::printf("info two projects + titles at %zu MiB: %d / %d agent turns re-read their context (47eb2e6: %d, upstream oldest-first: %d)\n",
+                    limit, miss_cost, n_turns, miss_v1, miss_lru);
+        check(miss_cost <= miss_v1 && miss_cost <= miss_lru, "two projects at " + std::to_string(limit) + ": no more re-reads than 47eb2e6 or oldest-first");
     }
 
     std::printf("%s (%d failed)\n", n_fail == 0 ? "PASS" : "FAIL", n_fail);
