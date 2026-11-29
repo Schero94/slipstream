@@ -1,0 +1,7 @@
+<|im_start|>user
+Explain step by step how a B-tree index speeds up range queries in a relational database, and compare it with a hash index. Use a small worked example with ten keys.<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+

@@ -5685,3 +5685,44 @@ Suites: app `cargo test` 138 passed / 1 ignored (12 new); `node app/scripts/test
   `rg` in the agent shell is a wrapper function).
 - Artifacts (release-0.6.3/, SHA256SUMS.txt): Slipstream_0.6.3_aarch64.dmg 72,406,407 B a0045dcfbd95… · zip 70,849,771 B
   691e34d4e775… · slipstream-node_0.6.3_macos_aarch64.tar.gz 7,217,865 B 2a8f186d6839….
+
+## MTP single draft (draft 1 / 2 / 1 + p-min 0.6) in the streamed app regime — REJECT (app policy unchanged) — 2026-11-29
+
+Question (backlog 3.0, Colibrì #2302, docs/COLIBRI_REVIEW_2026-11-27.md item 17): the 2026-11-25 entry dropped MTP for
+streamed + lookahead runs because a draft-4 verify fetches the union of 4–5 tokens' experts. With one draft token the
+verify only adds one token's experts — does MTP then beat no-MTP at 4–10 GiB?
+
+- Method: `bench/fetchwall/sweep_mtp_single.sh` inside scripts/heavy.sh, same binary (build-static llama-server, newer
+  than every engine source), app regime = run_arm_server.sh (compact slots, io 8, lookahead on, ctx 4096, -b/-ub 2048) +
+  PGRN_LAYER_MAJOR=1, PGRN_EVICT=decay at 4 GiB only (app: cache < 0.45 × PGRN), PGRN_BUFFERED unset (F_NOCACHE; Auto's
+  full-fit rule does not enable it for Qwen at 4–10 GiB). GGUF + PGRN from ~/Modelle. Cold start per run (`pagecache/fdrop`
+  on GGUF + PGRN, fincore 0.0 % / 0.0 % before every run), 25 s cooldown, arms interleaved per (cache, prompt, rep), 2 reps,
+  256 tokens greedy (ignore_eos). Prompts: prompt_code.txt (LRU module) and new prompt_prose.txt (B-tree vs hash index
+  explanation). Arms: (a) no MTP = current app · (b) `--spec-type draft-mtp --spec-draft-n-max 1` · (c) draft-n-max 2 ·
+  (d) draft 1 + `--spec-draft-p-min 0.6` (upstream greedy draft confidence floor; applies to draft-mtp in
+  common/speculative.cpp: the draft stops when the head's top-1 p < p_min).
+- Qwen3.6-35B-A3B UD-Q4_K_XL, decode tok/s (rep 1, rep 2 → mean, Δ vs no MTP), acceptance = accepted/drafted:
+
+| cache | prompt | (a) no MTP | (b) MTP draft 1 | (c) MTP draft 2 | (d) draft 1 + p-min 0.6 |
+|---|---|---|---|---|---|
+| 4 GiB | code | 10.62, 10.46 → **10.54** | 10.13, 9.98 → 10.05 (−4.6 %) · 119/135 = 88 % | 10.25, 10.36 → 10.30 (−2.3 %) · 158/194 = 81 % | 10.22, 10.10 → 10.16 (−3.6 %) · 116/120 = 97 % |
+| 4 GiB | prose | 11.26, 10.99 → **11.12** | 9.81, 9.84 → 9.82 (−11.7 %) · 114/140 = 81 % | 9.65, 9.54 → 9.59 (−13.8 %) · 147/216 = 68 % | 10.40, 10.22 → 10.31 (−7.3 %) · 106/116 = 91 % |
+| 10 GiB | code | 18.60, 18.90 → 18.75 | 17.61, 18.01 → 17.81 (−5.0 %) | 19.20, 19.23 → **19.21 (+2.5 %)** | 18.49, 18.50 → 18.49 (−1.4 %) |
+| 10 GiB | prose | 18.84, 19.08 → **18.96** | 17.72, 17.95 → 17.84 (−5.9 %) | 17.71, 17.95 → 17.83 (−6.0 %) | 17.94, 18.26 → 18.10 (−4.5 %) |
+
+- Groot-19B-A3B Q4_K_M, 4 GiB (decay), code prompt, 256 tokens: no MTP 14.02, 14.16 → **14.09** · MTP draft 1 13.06, 12.45
+  → 12.75 (**−9.5 %**), 111/143 = 78 % accepted. Confirms Groot loses with MTP, also at draft 1.
+- Parity: output hash identical across all arms per prompt (Qwen code a5f293dad8d4, prose aa2b86699249 at both caches;
+  Groot code e4ed7392c3cc) — MTP is lossless under greedy. Swap Δ 0 MB in all 36 runs (one −28 MB). Peak RSS +~75 MB
+  (4 GiB) / +~150 MB (10 GiB) with MTP. Raw: bench/fetchwall/results/summary.tsv rows 20261129-064730 … -072649 and the
+  `*-srv-{none,mtp1,mtp2,mtp1p6,groot-*}-prompt_*` logs.
+- Verdict: **REJECT**. 15 of 16 MTP cells are slower than no MTP; the only win (draft 2, code, 10 GiB, +2.5 %, both reps
+  above both baseline reps) flips to −6.0 % on prose at the same cache and to −2.3 % on code at 4 GiB. The app cannot
+  know the content type in advance, so there is no policy that wins consistently: **keep main.rs as is** (drop draft-mtp
+  when streamed + lookahead). The p-min 0.6 floor is the least bad MTP arm (fewer, 91–97 % accepted drafts) but still
+  −1.4 … −7.3 %.
+- Why (interpretation, not separately measured): even draft 1 with 88 % acceptance (≈ 1.88 tokens per verify) loses, so
+  the cost is not only the width of the verified union: each step also runs the MTP head (its own MoE layer, whose
+  experts are streamed too) and a 2-row verify that misses part of lookahead's single-token prefetch benefit. Only the
+  engine-side "MTP-lite" package (head reads its 2 heaviest experts only, Colibrì #2302 / review item 17) attacks the head
+  cost; it needs engine code and is the only MTP follow-up left.
