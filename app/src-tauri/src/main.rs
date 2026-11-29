@@ -933,13 +933,11 @@ fn start_server_impl(app: &tauri::AppHandle, cfg: ServerConfig, state: &AppState
     if layer_major {
         cmd.env("PGRN_LAYER_MAJOR", "1");
     }
-    // Prompt-cache RAM: 2048 MiB holds a ~40k-token agent context (follow-up turn 229 s ->
-    // 0.8 s, RESULTS E1); smaller Macs get 1024 MiB (~45k tokens of Qwen3.6 state is ~0.9 GB)
-    // so the extra prompt state cannot push them into swap.
-    let cache_ram = match sysctl_total_gib() {
-        Some(g) if g >= 32.0 => "2048",
-        _ => "1024",
-    };
+    // Prompt-cache RAM (prompt_cache_mib): it must hold the agent context AND the short side
+    // request (session title, commit message) that the editor sends between two turns, or the
+    // side request evicts the context and the next turn reads the whole prompt again.
+    let cache_ram = prompt_cache_mib(sysctl_total_gib()).to_string();
+    let cache_ram = cache_ram.as_str();
     cmd.args([
         "--model", &cfg.model,
         "--gpu-layers", "99",
@@ -959,7 +957,7 @@ fn start_server_impl(app: &tauri::AppHandle, cfg: ServerConfig, state: &AppState
         // bounding long-running multi-client growth and preserving the RAM gate.
         // 512 MiB cannot hold an agent context above ~22k tokens (Qwen3.6 ~20 KiB/token), so
         // any interleaved request (title, commit message, warm-up) threw the context away.
-        // Scaled by RAM above (2048 MiB on >= 32 GB, else 1024 MiB); E1/E2 2026-11-26.
+        // Scaled by RAM above (prompt_cache_mib: 2048 / 1536 / 1024 MiB); E1/E2 2026-11-26, E7 2026-11-29.
         "--cache-ram", cache_ram,
         // Serving counters for the menubar's Serving Stats submenu.
         "--metrics",
@@ -1993,6 +1991,21 @@ fn defaults(app: tauri::AppHandle) -> Defaults {
     }
 }
 
+/// `--cache-ram` in MiB by total RAM (tiers = the context ceilings in app.js computeReco).
+/// Measured (bench/RESULTS.md E1/E2/E7, Groot f16 KV ≈ 28.6 KiB/token): a 37.4k-token agent state
+/// is 1,046 MiB, a 28.4k one 869 MiB, and the side request's own state (a title, 77 tokens, plus
+/// the recurrent state) needs > 155 MiB more. >= 32 GB: 2048 holds the 40k context + a title
+/// (follow-up after a title 1.4 s). 20–32 GB (context ceiling 32k): 1024 lost the 28.4k context
+/// to the title (next turn 87.7 s), 1536 kept it (1.4 s, +125 MB peak RSS). < 20 GB (ceiling 16k,
+/// ~460 MiB state): 1024. app.js computeReco counts the same sizes (promptCacheGb).
+fn prompt_cache_mib(total_gib: Option<f64>) -> u32 {
+    match total_gib {
+        Some(g) if g >= 32.0 => 2048,
+        Some(g) if g >= 20.0 => 1536,
+        _ => 1024,
+    }
+}
+
 // ------------------------------------------------------------ kilo patch ----
 
 #[derive(Deserialize)]
@@ -2001,10 +2014,33 @@ struct KiloConfig {
     base_url: String,
     model: String, // bare model id, e.g. "slipstream"
     api_key: String,
+    /// The context size the server actually runs with (llama-server --ctx-size / remote n_ctx).
     ctx: u32,
+    /// Output limit for the editor; 0 / missing = derived from `ctx` (editor_output_limit).
+    #[serde(default)]
     max_out: u32,
     #[serde(default)]
-    target: String, // "kilo" (default) or "opencode" - same app.kilo.ai schema, different path
+    target: String, // "kilo" (default) or "opencode" - same provider schema, different path
+}
+
+/// Request timeouts for the editor's provider entry (ms). Schema: `provider.<id>.options`
+/// `timeout` / `headerTimeout` / `chunkTimeout` in https://opencode.ai/config.json and
+/// https://app.kilo.ai/config.json (checked 2026-11-29). llama-server sends the response headers
+/// only with the first result, so `headerTimeout` (default 300 s) covers the whole prompt read:
+/// a cold ~40k-token agent prompt takes ~2–2.5 min on a 36 GB M3 Pro and longer on 16 GB Macs.
+/// `timeout` bounds the whole request (older OpenCode/Kilo builds default it to 300 s), so it
+/// also has to cover the answer itself. bench/RESULTS.md "E7".
+const EDITOR_TIMEOUTS_MS: [(&str, u64); 3] = [("timeout", 1_800_000), ("headerTimeout", 600_000), ("chunkTimeout", 600_000)];
+
+/// Output tokens the editor may ask for. OpenCode/Kilo reserve `limit.output` out of
+/// `limit.context` before they compact, so a large value compacts early and a small one cuts
+/// file writes short: ctx / 5, 1024..=8192, in steps of 256 (40,960 → 8,192; 16,384 → 3,072).
+/// An explicit request is kept but never more than half the context.
+fn editor_output_limit(ctx: u32, requested: u32) -> u32 {
+    if requested > 0 {
+        return requested.min((ctx / 2).max(256));
+    }
+    ((ctx / 5).clamp(1024, 8192) / 256) * 256
 }
 
 /// The editor config file for `target` ("kilo" default, "opencode") under `home`.
@@ -2041,58 +2077,93 @@ fn write_private_config(dir: &str, path: &str, contents: &str) -> std::io::Resul
     result
 }
 
-/// Patch an agent's global config in place, using the app.kilo.ai / opencode
-/// schema (provider + model). Non-destructive: other top-level keys (mcp,
-/// permission, ...) are preserved. Kilo + OpenCode share this schema; the user
-/// just restarts the editor afterwards - no export/import copy-paste.
-/// Security review M3: no `"permission": {"bash": "allow"}` is added any more — Slipstream
-/// does not grant shell auto-approval; a value the user set is left untouched.
+/// Get `parent[key]` as a JSON object, replacing a non-object value (a broken entry) with {}.
+fn obj_entry<'a>(parent: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<String, Value> {
+    let v = parent.entry(key.to_string()).or_insert_with(|| json!({}));
+    if !v.is_object() {
+        *v = json!({});
+    }
+    v.as_object_mut().unwrap()
+}
+
+/// Merge Slipstream's provider + model into an editor config (OpenCode / Kilo, same schema).
+/// Only what the connection needs is set; every other key the user has stays as it is:
+/// - `provider.peregrine`: npm package, base URL and this install's token (always — that is the
+///   connection), timeouts only where the user has none, other providers untouched;
+/// - `models.<id>.limit`: context = the server's real context, output = editor_output_limit
+///   (always: a stale limit makes the editor overflow the server or compact too late);
+/// - `model` = peregrine/<id> (the point of "Set up"); `small_model` (title, commit message) =
+///   the same local model unless the user picked another one — Kilo otherwise sends titles to
+///   its cloud gateway when signed in. A short side request does not evict the agent's context
+///   (bench/RESULTS.md "E7"), so no second model or slot is needed.
+/// - removes `experimental.codebase_search`, written by older Slipstream versions: neither
+///   schema knows it and both forbid unknown `experimental` keys.
+/// No `"permission"` is added (review M3: no shell auto-approval); the user's own stays.
+fn merge_editor_config(root: &mut Value, cfg: &KiloConfig, api_key: &str) {
+    if !root.is_object() {
+        *root = json!({});
+    }
+    let obj = root.as_object_mut().unwrap();
+    let schema = if cfg.target == "opencode" { "https://opencode.ai/config.json" } else { "https://app.kilo.ai/config.json" };
+    // A `$schema` the user points elsewhere stays; ours (or a wrong one we wrote before) is set.
+    let ours = |v: &Value| matches!(v.as_str(), None | Some("https://opencode.ai/config.json") | Some("https://app.kilo.ai/config.json"));
+    if obj.get("$schema").map_or(true, ours) {
+        obj.insert("$schema".into(), json!(schema));
+    }
+    let model_ref = format!("peregrine/{}", cfg.model);
+    obj.insert("model".into(), json!(model_ref));
+    let small_is_ours = match obj.get("small_model") {
+        None | Some(Value::Null) => true,
+        Some(v) => v.as_str().map_or(false, |s| s.starts_with("peregrine/")),
+    };
+    if small_is_ours {
+        obj.insert("small_model".into(), json!(model_ref));
+    }
+
+    let entry = obj_entry(obj_entry(obj, "provider"), "peregrine");
+    entry.insert("npm".into(), json!("@ai-sdk/openai-compatible"));
+    entry.entry("name").or_insert_with(|| json!("Peregrine Local"));
+    let opts = obj_entry(entry, "options");
+    opts.insert("baseURL".into(), json!(cfg.base_url));
+    opts.insert("apiKey".into(), json!(api_key));
+    for (k, ms) in EDITOR_TIMEOUTS_MS {
+        opts.entry(k).or_insert_with(|| json!(ms));
+    }
+    let model = obj_entry(obj_entry(entry, "models"), &cfg.model);
+    model.entry("name").or_insert_with(|| json!("Slipstream (local SSD-streaming)"));
+    model.insert("tool_call".into(), json!(true));
+    let limit = obj_entry(model, "limit");
+    limit.insert("context".into(), json!(cfg.ctx));
+    limit.insert("output".into(), json!(editor_output_limit(cfg.ctx, cfg.max_out)));
+
+    let drop_exp = match obj.get_mut("experimental").and_then(|e| e.as_object_mut()) {
+        Some(e) => {
+            e.remove("codebase_search");
+            e.is_empty()
+        }
+        None => false,
+    };
+    if drop_exp {
+        obj.remove("experimental");
+    }
+}
+
+/// Patch an agent's global config in place (merge_editor_config). Kilo + OpenCode share this
+/// schema; the user just restarts the editor afterwards - no export/import copy-paste.
+/// A file that does not parse as a JSON object (e.g. a kilo.jsonc with // comments) is replaced
+/// by a clean valid one.
 #[tauri::command]
 fn patch_kilo_config(cfg: KiloConfig) -> Result<String, String> {
     let (dir, path) = editor_config_path(&cfg.home, &cfg.target);
-
-    // Reuse the existing config if it parses as a JSON object; else start fresh.
-    // (A file with // comments won't parse - we then write a clean valid one.)
     let mut root: Value = std::fs::read_to_string(&path)
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .filter(|v| v.is_object())
         .unwrap_or_else(|| json!({}));
-    let obj = root.as_object_mut().unwrap();
-
-    let mut model_info = Map::new();
-    model_info.insert("name".into(), json!("Peregrine 35B (local SSD-streaming)"));
-    model_info.insert("tool_call".into(), json!(true));
-    model_info.insert("limit".into(), json!({ "context": cfg.ctx, "output": cfg.max_out }));
-
-    let mut models = Map::new();
-    models.insert(cfg.model.clone(), Value::Object(model_info));
-
     // Always this install's local token (remote.rs "API key decision"): llama-server ignores
     // it, the forwarder requires it — the same config works locally and with another Mac.
-    let api_key = remote::api_key().unwrap_or(cfg.api_key);
-    let provider_entry = json!({
-        "npm": "@ai-sdk/openai-compatible",
-        "name": "Peregrine Local",
-        "options": { "baseURL": cfg.base_url, "apiKey": api_key },
-        "models": Value::Object(models),
-    });
-    let mut provider = Map::new();
-    provider.insert("peregrine".into(), provider_entry);
-
-    obj.insert("$schema".into(), json!("https://app.kilo.ai/config.json"));
-    obj.insert("model".into(), json!(format!("peregrine/{}", cfg.model)));
-    obj.insert("provider".into(), Value::Object(provider));
-    // Enable Kilo's codebase search (documented schema key). The embedder /
-    // Qdrant values themselves live in Kilo's Settings UI, so we only flip the
-    // valid flag here and don't inject uncertain keys that could invalidate.
-    let exp = obj.entry("experimental").or_insert_with(|| json!({}));
-    if let Some(e) = exp.as_object_mut() {
-        e.insert("codebase_search".into(), json!(true));
-    } else {
-        *exp = json!({ "codebase_search": true });
-    }
-
+    let api_key = remote::api_key().unwrap_or_else(|_| cfg.api_key.clone());
+    merge_editor_config(&mut root, &cfg, &api_key);
     let out = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
     write_private_config(&dir, &path, &(out + "\n"))
         .map_err(|e| ui_err("write_error", &[], format!("Could not write {path}: {e}")))?;
@@ -2189,6 +2260,115 @@ mod editor_patch_tests {
         let names: Vec<_> = std::fs::read_dir(format!("{home}/.config/opencode")).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names.len(), 1, "{names:?}");
         std::env::remove_var("SLIPSTREAM_P2P_DIR");
+    }
+
+    #[test]
+    fn prompt_cache_holds_context_plus_side_request() {
+        assert_eq!(prompt_cache_mib(Some(36.0)), 2048);
+        assert_eq!(prompt_cache_mib(Some(24.0)), 1536, "E7: 1024 lost a 28.4k context to a title request");
+        assert_eq!(prompt_cache_mib(Some(16.0)), 1024);
+        assert_eq!(prompt_cache_mib(None), 1024);
+    }
+
+    #[test]
+    fn output_limit_follows_the_context() {
+        assert_eq!(editor_output_limit(40960, 0), 8192);
+        assert_eq!(editor_output_limit(65536, 0), 8192);
+        assert_eq!(editor_output_limit(32768, 0), 6400);
+        assert_eq!(editor_output_limit(16384, 0), 3072);
+        assert_eq!(editor_output_limit(4096, 0), 1024);
+        assert_eq!(editor_output_limit(40960, 4096), 4096, "explicit request kept");
+        assert_eq!(editor_output_limit(8192, 8192), 4096, "never more than half the context");
+    }
+
+    /// Profile hygiene: a fresh config gets timeouts >= 600 s, the server's context, a derived
+    /// output limit and the local model as small_model; the schema matches the editor.
+    #[test]
+    fn fresh_config_has_timeouts_limits_and_local_small_model() {
+        for target in ["kilo", "opencode"] {
+            let mut v = json!({});
+            merge_editor_config(&mut v, &cfg("/h", target), "tok");
+            let o = &v["provider"]["peregrine"]["options"];
+            assert_eq!(o["baseURL"], json!("http://127.0.0.1:8080/v1"));
+            assert_eq!(o["apiKey"], json!("tok"));
+            assert!(o["headerTimeout"].as_u64().unwrap() >= 600_000, "{v}");
+            assert!(o["chunkTimeout"].as_u64().unwrap() >= 600_000, "{v}");
+            assert!(o["timeout"].as_u64().unwrap() >= 600_000, "{v}");
+            let m = &v["provider"]["peregrine"]["models"]["slipstream"];
+            assert_eq!(m["limit"], json!({"context": 40960, "output": 4096}), "explicit max_out 4096 from cfg()");
+            assert_eq!(m["tool_call"], json!(true));
+            assert_eq!(v["model"], json!("peregrine/slipstream"));
+            assert_eq!(v["small_model"], json!("peregrine/slipstream"));
+            assert!(v.get("permission").is_none() && v.get("experimental").is_none(), "{v}");
+            let schema = if target == "opencode" { "https://opencode.ai/config.json" } else { "https://app.kilo.ai/config.json" };
+            assert_eq!(v["$schema"], json!(schema));
+        }
+        let mut auto = cfg("/h", "kilo");
+        auto.max_out = 0;
+        let mut v = json!({});
+        merge_editor_config(&mut v, &auto, "tok");
+        assert_eq!(v["provider"]["peregrine"]["models"]["slipstream"]["limit"]["output"], json!(8192));
+    }
+
+    /// Merge, don't overwrite: the user's other providers, own timeouts, own small_model,
+    /// extra model entries/fields, permission, MCP and other experimental flags survive; a
+    /// context change updates the limit; the invalid `experimental.codebase_search` that older
+    /// Slipstream versions wrote is removed.
+    #[test]
+    fn merge_keeps_user_settings_and_updates_the_context() {
+        let mut v = json!({
+            "$schema": "https://example.com/my-schema.json",
+            "model": "anthropic/claude",
+            "small_model": "anthropic/haiku",
+            "permission": {"bash": "ask"},
+            "mcp": {"x": {"type": "local"}},
+            "experimental": {"codebase_search": true, "todo": true},
+            "provider": {
+                "anthropic": {"options": {"apiKey": "user-key"}},
+                "peregrine": {
+                    "name": "My local Mac",
+                    "options": {"baseURL": "http://old/v1", "apiKey": "old", "headerTimeout": 900000, "setCacheKey": true},
+                    "models": {
+                        "slipstream": {"name": "Mine", "limit": {"context": 1, "output": 1}, "temperature": true},
+                        "other": {"name": "keep me"}
+                    }
+                }
+            }
+        });
+        let mut c = cfg("/h", "opencode");
+        c.ctx = 16384;
+        c.max_out = 0;
+        merge_editor_config(&mut v, &c, "tok");
+        assert_eq!(v["$schema"], json!("https://example.com/my-schema.json"));
+        assert_eq!(v["model"], json!("peregrine/slipstream"));
+        assert_eq!(v["small_model"], json!("anthropic/haiku"), "user's small model kept");
+        assert_eq!(v["permission"], json!({"bash": "ask"}));
+        assert_eq!(v["mcp"], json!({"x": {"type": "local"}}));
+        assert_eq!(v["experimental"], json!({"todo": true}));
+        assert_eq!(v["provider"]["anthropic"], json!({"options": {"apiKey": "user-key"}}));
+        let p = &v["provider"]["peregrine"];
+        assert_eq!(p["name"], json!("My local Mac"));
+        assert_eq!(p["options"]["baseURL"], json!("http://127.0.0.1:8080/v1"));
+        assert_eq!(p["options"]["apiKey"], json!("tok"));
+        assert_eq!(p["options"]["headerTimeout"], json!(900000), "user timeout kept");
+        assert_eq!(p["options"]["chunkTimeout"], json!(600000));
+        assert_eq!(p["options"]["setCacheKey"], json!(true));
+        assert_eq!(p["models"]["other"], json!({"name": "keep me"}));
+        let m = &p["models"]["slipstream"];
+        assert_eq!(m["name"], json!("Mine"));
+        assert_eq!(m["temperature"], json!(true));
+        assert_eq!(m["limit"], json!({"context": 16384, "output": 3072}));
+        // re-patch for a larger context (local ctx change / another Mac): only the limit moves
+        c.ctx = 65536;
+        merge_editor_config(&mut v, &c, "tok");
+        assert_eq!(v["provider"]["peregrine"]["models"]["slipstream"]["limit"], json!({"context": 65536, "output": 8192}));
+        assert_eq!(v["provider"]["peregrine"]["options"]["headerTimeout"], json!(900000));
+        // only codebase_search in experimental -> the empty object goes too; a small_model that
+        // points at an older peregrine id follows the new id
+        let mut w = json!({"experimental": {"codebase_search": true}, "small_model": "peregrine/old"});
+        merge_editor_config(&mut w, &cfg("/h", "kilo"), "tok");
+        assert!(w.get("experimental").is_none(), "{w}");
+        assert_eq!(w["small_model"], json!("peregrine/slipstream"));
     }
 }
 

@@ -1,5 +1,30 @@
 # First-run journey review
 
+## Editor profile hygiene (2026-11-29): long agent sessions after "Set up"
+
+What a user of Kilo Code / OpenCode notices after the one-click "Set up" (Connect tab):
+
+- **The first answer no longer times out.** The editor now waits up to 10 minutes for the first reply
+  (`headerTimeout` / `chunkTimeout` 600 s, whole request 30 min) — a long agent prompt takes ~2 min on an
+  M3 Pro and longer on smaller Macs; the editors' defaults (5 min headers, and 5 min for the whole request
+  on older builds) could abort it. A timeout the user set stays.
+- **The editor knows the real context size.** `limit.context` is the context the engine actually runs with
+  (the running engine's value, or the used Mac's), not the Settings field; `limit.output` follows it
+  (40k → 8k). When the local engine is restarted with another context, the Connect tab offers "The model now
+  runs with {ctx} tokens of context. Update the editor settings" (`#agentRepatch`, EN+DE), like the existing
+  offer for another Mac.
+- **Titles and commit messages stay on the Mac and do not cost the next answer.** `small_model` points at
+  the local model unless the user picked one (signed-in Kilo users otherwise send titles to Kilo's cloud).
+  Measured (bench/RESULTS.md E7): after a title request the next agent turn starts in 1.4 s; on 20–32 GB
+  Macs that needed a larger prompt cache (1.5 GB instead of 1 GB — before, the next turn re-read the
+  whole prompt, ~88 s).
+- **Nothing else in the editor config changes.** Other providers, MCP servers, permissions and flags stay;
+  before, "Set up" replaced the whole provider list. The `experimental.codebase_search` flag older versions
+  wrote is removed: neither editor's schema knows it, and both reject unknown experimental keys.
+- Unchanged: the local token as API key, the base URL, no shell auto-approval, the file is written 0600.
+- Copy-config snippets for the other editors now say 600 s instead of 300 s.
+- Contract: `app/scripts/test_editor_profile_contract.mjs`; Rust: `editor_patch_tests` in main.rs.
+
 ## v0.6 review (2026-11-28): "Your Macs" — use another Mac / share this one
 
 **Goal of the user:** "My MacBook's editor should use the model on my Mac Studio at home, privately,

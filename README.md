@@ -109,6 +109,13 @@ Models that won't fit in your RAM become runnable. That's the entire pitch.
 4. Pick a model from the dropdown and download it (with progress), then generate its PGRN sidecar. See *Compatible models* below.
 5. Click Start. Once the pill turns green you're serving an OpenAI-compatible API on `127.0.0.1:8080`.
 6. In your coding assistant, add an OpenAI Compatible provider. For Kilo and OpenCode there's a one-click patch instead; restart VS Code afterwards.
+   The one-click setup keeps your other editor settings, waits up to 10 minutes for the first
+   answer (a long agent prompt can take 2–5 minutes on a smaller Mac), tells the editor the
+   model's real context size, and sends the editor's small side requests (session titles,
+   commit messages) to the same local model. A title between two turns no longer costs the
+   next answer: it still starts in about 1.4 s (Groot, M3 Pro). On Macs with 20–32 GB the app
+   now keeps 1.5 GB (was 1 GB) for this; with the old 1 GB the next answer read the whole prompt
+   again (~88 s, measured with those Macs' settings on the M3 Pro).
 
 Everything runs on-device. While you work, the app shows live SSD throughput, cache hit-rate, tokens/sec, token usage and RAM headroom. Two engine features have switches in the settings panel: Compact, which is on by default and is the fastest setting I've measured, and Predictive Prefetch, which is off by default and experimental. The UI is available in English and German.
 

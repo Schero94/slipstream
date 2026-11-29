@@ -5368,3 +5368,73 @@ Binary built 23:11:45, newer than every source.
   hashes identical run-to-run).
 - Verdict: **KEEP as shipped** (mark default-on with Turbo). No engine code changed. Groot's Turbo quality is now
   measured (0.017 / 92.6 %) for the UI text.
+
+## E7 — editor side requests (title) between two agent turns + editor profile hygiene — KEEP — 2026-11-29
+
+- Question (BACKLOG "Agent-profile hygiene"): OpenCode / Kilo Code send short side requests (session title, commit
+  message) to a model between agent turns. On `--parallel 1` they replace the slot; does the next agent turn still
+  reuse its context, or is a second slot / separate model needed?
+- E6 C2 on the current binary (llama-server 2026-11-28 23:31, newest server source older): gate061 (23:40) — new
+  conversation after a title request: 26 tokens read, **1.4 s**, outputs fc14398b032c / 86b8ff31ee95 (unchanged).
+- Method: `bench/fetchwall/e7_sidereq.sh` (new) in scripts/heavy.sh. Groot-19B-A3B Q4_K_M, GGUF + PGRN from
+  ~/Modelle, M3 Pro 36 GB, app regime: llama-server, 4 GiB cache, Fast prompt reading (PGRN_LAYER_MAJOR=1, ub 2048,
+  -b = ctx), PGRN_EVICT=decay (as the app at 4 GiB), compact slots, io 8, no MTP, f16 KV, -fa on, --jinja,
+  --no-warmup, --metrics. Same request shape as E6 (system with <env>, 12 tools, source files as a tool result).
+  T1 = turn 1 (cold) → TITLE = OpenCode-style title request (own system prompt, no tools, 67 tokens) →
+  T2 = T1 + answer + new user message → T3 = T2 + answer + new message (no side request = control).
+- Results (TTFT = prompt read time; tokens = tokens read / tokens from cache):
+
+  | --cache-ram | ctx | T1 (cold) | title | **T2 after the title** | T3 control | peak RSS | swap Δ |
+  |---|---|---|---|---|---|---|---|
+  | 2048 (≥ 32 GB Macs) | 40960 | 37,407 tok 120.7 s | 3.24 s | **28 / 37,454 → 1.42 s** | 21 → 1.27 s | 9,563 MB | 0 |
+  | 2048 (rep 2) | 40960 | 120.9 s | 3.16 s | **28 → 1.38 s** | 21 → 1.25 s | 9,564 MB | −8 MB |
+  | 1024 (old < 32 GB value) | 40960 | 121.1 s | 3.11 s | **37,482 / 0 → 122.1 s** | 21 → 1.25 s | 8,643 MB | 0 |
+  | 1024 | 32768 | 28,355 tok 86.1 s | 3.09 s | **28,430 / 0 → 87.7 s** | (invalid¹) | 8,835 MB | 0 |
+  | 1024 (rep 2) | 32768 | 86.1 s | 3.07 s | **28,430 / 0 → 87.7 s** | (invalid¹) | 8,835 MB | 0 |
+  | **1536 (new 20–32 GB value)** | 32768 | 86.1 s | 3.09 s | **28 / 28,402 → 1.39 s** | (invalid¹) | 8,960 MB | 0 |
+
+  ¹ T3 in the 32k runs: T2's reply was a tool call cut off at max_tokens 48 → server 500 (tool-call JSON parse);
+  the script now takes the prompt timing from the log in that case, T3 has no valid prompt then. T2 is valid.
+- Cause at 1024 MiB (server log): the 37.4k state is 1,046 MiB → "exceeds cache size limit 1024 MiB, skipping";
+  the 28.4k state (869 MiB) is saved before the title, but saving the title's own state (77 tokens + recurrent state
+  + checkpoints, > 155 MiB) runs "making room … removing oldest entry (869 MiB)" — the side request evicts the agent
+  context, the next turn reads everything again. Same mechanism as the E6 "known limit".
+- Output: T1 hashes identical across arms (660204c33455 at 40k, 2dfa62f70a6f at 32k). T2 at 40k identical with reuse
+  and with the full recompute (442893ceab3b); at 32k reuse (da4c942ac572) vs full recompute (1c2a0a7a4848) differ —
+  the recompute reads 28,430 tokens in other batch shapes than the reuse path (28,355 + 75), a near-tie on a
+  batch-shape float difference, not a reuse error (reuse restores the exact saved state).
+- Options from the backlog row: (a) small_model on the same server with cache_prompt=false — would not help: the
+  outgoing slot is saved/evicted regardless of the new request's cache_prompt; (b) `--parallel 2` + kv-unified — not
+  needed where the prompt cache is large enough, and it changes the app's server regime (slot save/restore, layer-major
+  batch) → not measured, not proposed; (c) the copy-restore + prompt cache: **works at 2048 MiB (≥ 32 GB Macs)**, fails at
+  1024 MiB. Change: `--cache-ram` 1536 MiB on 20–32 GB Macs (their context ceiling is 32k) — fixes it at +125 MB measured
+  peak (≤ +512 MiB worst case, counted in the RAM recommendation); < 20 GB Macs (16k ceiling, ~460 MiB state at the
+  measured 28.6 KiB/token) keep 1024 (estimated, not measured). Not covered: a manually chosen context above the
+  ceiling (40k on 24 GB, 64k on 48 GB with 2048) — backlog: recompute-cost-aware prompt-cache eviction in the engine.
+- Editor profile (main.rs merge_editor_config), checked against the current schemas https://opencode.ai/config.json
+  and https://app.kilo.ai/config.json (both fetched 2026-11-29; root and `experimental` have additionalProperties
+  false) and the docs https://opencode.ai/docs/providers/ (timeouts: headers 5 min and chunks 15 min by default,
+  `timeout` no default; "OpenCode retries a timed-out request up to three times"), https://opencode.ai/docs/config/,
+  https://kilo.ai/docs/getting-started/settings (`~/.config/kilo/kilo.jsonc`, `provider.*.options.apiKey`) and
+  https://kilo.ai/docs/code-with-ai/agents/model-selection (`small_model` = session titles, commit messages, prompt
+  enhancement; unset → a small variant of the provider, else `kilo-auto/small` on the Kilo Gateway when signed in,
+  else the main model):
+  - `provider.peregrine.options`: `timeout` 1,800,000, `headerTimeout` 600,000, `chunkTimeout` 600,000 ms (schema:
+    integer ms or false) — only where the user has none. llama-server sends the headers with the first result, so the
+    header wait covers the whole prompt read (Groot 37k: 121 s here, Qwen3.6 ~135–145 s; slower on smaller Macs).
+  - `models.<id>.limit`: `context` = the server's real context (running engine / used Mac), `output` = ctx / 5 in
+    1,024..8,192 (40,960 → 8,192). Re-patch offer for a local context change (Connect tab), as for another Mac.
+  - `small_model` = `peregrine/<id>` unless the user set another model (keeps titles local for signed-in Kilo users;
+    E7 shows they no longer cost the context).
+  - Merge instead of replace: the old patch replaced the whole `provider` map (other providers lost); now only the
+    peregrine entry's connection fields are set. The deprecated-but-valid `provider` key is kept (newer OpenCode also
+    accepts `providers.<id>.settings`, older builds reject unknown keys).
+  - Removed `experimental.codebase_search` (written by earlier versions): in neither schema, and `experimental`
+    forbids unknown keys.
+  - Unchanged: token as apiKey, base URL, no `permission` added, 0600 files via write_private_config.
+- Raw lines: bench/fetchwall/results/summary.tsv (labels groot-cr2048, groot-cr2048-r2, groot-cr1024,
+  groot-cr1024-c32k, groot-cr1024-c32k-r2, groot-cr1536-c32k). Note: a 22 s `cargo test` build overlapped the end of
+  the first 2048 run (title/T2/T3); rep 2 without overlap gave the same numbers (1.38 vs 1.42 s).
+  The first 1024/32k row comes from its server log (20261129-015840-e7-groot-cr1024-c32k.log: prompt_done 28,355 tokens
+  86,143 ms; title 3,089 ms; T2 28,430 tokens n_cached 0, 87,735 ms) — the script crashed on T2's 500 before the
+  log fallback existed; an earlier attempt with 95,000 chars overflowed the 32k context (400) and is not counted.

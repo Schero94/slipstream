@@ -154,7 +154,7 @@ assert.match(rust, /fn start_server\([\s\S]*?if remote::using\(\) \{\s*return Er
 assert.match(rust, /fn start_server_impl\(app: &tauri::AppHandle, cfg: ServerConfig, state: &AppState, remote: bool\)/);
 assert.match(rust, /fn server_state\(\) -> String \{\s*if remote::using\(\) \{\s*return "remote"\.into\(\);/);
 assert.match(rust, /\|p\| !using && port_alive\(p\)/, "stop must never probe/kill the own forwarder");
-assert.match(rust, /let api_key = remote::api_key\(\)\.unwrap_or\(cfg\.api_key\)/, "editor patch writes the local token");
+assert.match(rust, /let api_key = remote::api_key\(\)\.unwrap_or(?:_else\(\|_\| )?\(?cfg\.api_key(?:\.clone\(\))?\)/, "editor patch writes the local token");
 assert.match(mock, /start_server: \(\{ cfg \}\) => \{[\s\S]*?if \(R\.mode === "using"\) throw "\[remote_active\]/);
 assert.match(js, /remote_active: "err\.remote_active"/);
 

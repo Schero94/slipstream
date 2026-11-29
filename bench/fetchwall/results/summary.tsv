@@ -608,3 +608,15 @@ e4 ab061-new-r2 peak_rss_mb=10474 swap_delta_mb=0
 20261129-012238	srv	label=groot-turbo-la1-r1	cache=6	decode_tps=26.37	prompt_n=57	ttft_s=0.9	prefill_tps=60.6	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=8930	lm_decodes=0	out=94bbbc877293	spec=none	env=PGRN_STEER=0.02
 20261129-012328	srv	label=groot-turbo-la0-r2	cache=6	decode_tps=25.75	prompt_n=57	ttft_s=0.9	prefill_tps=66.8	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=8930	lm_decodes=0	out=dc5c2b2ed403	spec=none	env=PGRN_STEER=0.02 PGRN_STEER_LA=0
 20261129-012418	srv	label=groot-turbo-la1-r2	cache=6	decode_tps=26.22	prompt_n=57	ttft_s=0.9	prefill_tps=62.2	draft_acc=None/None	swap_delta_mb=0	peak_rss_mb=8931	lm_decodes=0	out=94bbbc877293	spec=none	env=PGRN_STEER=0.02
+20261129-014702	e7	label=groot-cr2048	cache_ram=2048	T1_prompt_n=37407	T1_ttft_s=120.7	TITLE_prompt_n=67	TITLE_ttft_s=3.24	T2_prompt_n=28	T2_cache_n=37454	T2_ttft_s=1.42	T3_prompt_n=21	T3_cache_n=37529	T3_ttft_s=1.27	T1_out=660204c33455	T2_out=442893ceab3b	T3_out=7d65286ec378
+e7 groot-cr2048 cache_ram=2048 swap_delta_mb=0 peak_rss_mb=9563
+20261129-015002	e7	label=groot-cr1024	cache_ram=1024	T1_prompt_n=37407	T1_ttft_s=121.1	TITLE_prompt_n=67	TITLE_ttft_s=3.11	T2_prompt_n=37482	T2_cache_n=0	T2_ttft_s=122.06	T3_prompt_n=21	T3_cache_n=37529	T3_ttft_s=1.25	T1_out=660204c33455	T2_out=442893ceab3b	T3_out=7d65286ec378
+e7 groot-cr1024 cache_ram=1024 swap_delta_mb=0 peak_rss_mb=8643
+20261129-015521	e7	label=groot-cr2048-r2	cache_ram=2048	T1_prompt_n=37407	T1_ttft_s=120.9	TITLE_prompt_n=67	TITLE_ttft_s=3.16	T2_prompt_n=28	T2_cache_n=37454	T2_ttft_s=1.38	T3_prompt_n=21	T3_cache_n=37529	T3_ttft_s=1.25	T1_out=660204c33455	T2_out=442893ceab3b	T3_out=7d65286ec378
+e7 groot-cr2048-r2 cache_ram=2048 swap_delta_mb=-8.00 peak_rss_mb=9564
+e7 groot-cr1024-c32k cache_ram=1024 swap_delta_mb=0 peak_rss_mb=7371
+e7 groot-cr1024-c32k cache_ram=1024 swap_delta_mb=0 peak_rss_mb=8835
+20261129-020244	e7	label=groot-cr1536-c32k	cache_ram=1536	T1_prompt_n=28355	T1_ttft_s=86.1	TITLE_prompt_n=67	TITLE_ttft_s=3.09	T2_prompt_n=28	T2_cache_n=28402	T2_ttft_s=1.39	T3_prompt_n=28	T3_cache_n=28402	T3_ttft_s=1.39	T1_out=2dfa62f70a6f	T2_out=da4c942ac572	T3_out=ERR500
+e7 groot-cr1536-c32k cache_ram=1536 swap_delta_mb=0 peak_rss_mb=8960
+20261129-020503	e7	label=groot-cr1024-c32k-r2	cache_ram=1024	T1_prompt_n=28355	T1_ttft_s=86.1	TITLE_prompt_n=67	TITLE_ttft_s=3.07	T2_prompt_n=28430	T2_cache_n=0	T2_ttft_s=87.68	T3_prompt_n=28430	T3_cache_n=0	T3_ttft_s=87.68	T1_out=2dfa62f70a6f	T2_out=1c2a0a7a4848	T3_out=ERR500
+e7 groot-cr1024-c32k-r2 cache_ram=1024 swap_delta_mb=0 peak_rss_mb=8835

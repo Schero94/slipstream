@@ -32,11 +32,13 @@ assert.match(js, /c\.name\.startsWith\("omlx_"\)/);
 assert.match(js, /c\.name\.startsWith\("pgrn_host"\)/);
 assert.doesNotMatch(html, /value=["']ollama["']/i);
 assert.doesNotMatch(js, /backend\.ollama|start_ollama|OLLAMA_MODELS/);
-// Prompt-cache RAM is bounded and scaled by machine RAM (E1/E2 2026-11-26): 2048 MiB on
-// >= 32 GB, 1024 MiB below. It must never be unbounded (llama.cpp default is 8 GiB).
+// Prompt-cache RAM is bounded and scaled by machine RAM (E1/E2 2026-11-26, E7 2026-11-29):
+// 2048 MiB on >= 32 GB, 1536 MiB on 20–32 GB, 1024 MiB below. It must never be unbounded
+// (llama.cpp default is 8 GiB).
 assert.match(rust, /"--cache-ram",\s*cache_ram/);
-assert.match(rust, /g >= 32\.0 => "2048"/);
-assert.match(rust, /_ => "1024"/);
+assert.match(rust, /g >= 32\.0 => 2048,/);
+assert.match(rust, /g >= 20\.0 => 1536,/);
+assert.match(rust, /_ => 1024,/);
 
 // Fast prompt reading (layer-major prefill) is ON by default (lossless, cancellable, live
 // progress; RESULTS E4 190 -> 137 s): checked in the HTML, default-on when nothing is stored,

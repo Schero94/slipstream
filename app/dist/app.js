@@ -657,7 +657,7 @@ const I18N_EXT = {
     "path.summary": "Source & location",
     "picker.folder": "Choose folder…", "picker.pgrn": "Choose PGRN…", "picker.binary": "Choose binary…",
     "compat.text": "<b>Compatibility:</b> our engine streams <b>experts</b> from SSD — compatible are <b>MoE models</b> with <b>Q4_K/Q5_K/Q6_K/Q4_0/Q5_0/Q8_0</b> experts whose architecture llama.cpp knows (Qwen3.6, Qwen3-MoE, DeepSeek, Mixtral, GLM-4.5-MoE, Laguna, LFM2.5, Mellum). Not: dense models, IQ/Q2/Q3/MXFP4, merged gate+up expert tensors.",
-    "agent.intro": "Slipstream is OpenAI-compatible. One click per agent: the config is patched directly (Kilo/OpenCode) or placed on your clipboard. Prefer the live Chat model id (GET /v1/models); MLX may also expose alias slipstream via model_settings. Raise agent read timeouts (≥300s) for cold PGRN prefills. Indexing embeddings stay on :8090 (nomic) — chat base :8080 is not the embedder. Optional: stream_options.include_usage=true.",
+    "agent.intro": "Slipstream is OpenAI-compatible. One click per agent: the config is patched directly (Kilo/OpenCode) or placed on your clipboard. Prefer the live Chat model id (GET /v1/models); MLX may also expose alias slipstream via model_settings. Raise agent read timeouts (≥600s) for long first prompts. Indexing embeddings stay on :8090 (nomic) — chat base :8080 is not the embedder. Optional: stream_options.include_usage=true.",
     "agent.patch": "Patch in", "agent.copy": "Copy config", "agent.tagPatch": "1-click patch", "agent.tagCopy": "copy values / config",
     "idx.setup": "Set up & start", "idx.stop": "Stop all",
     "idx.intro": "One click: download the embed model (~100 MB) + Qdrant (~30 MB), start both and patch the agent.",
@@ -776,7 +776,7 @@ const I18N_EXT = {
     "path.summary": "Quelle & Speicherort",
     "picker.folder": "Ordner wählen…", "picker.pgrn": "PGRN wählen…", "picker.binary": "Binary wählen…",
     "compat.text": "<b>Kompatibilität:</b> unsere Engine streamt <b>Experten</b> von SSD — kompatibel sind <b>MoE-Modelle</b> mit <b>Q4_K/Q5_K/Q6_K/Q4_0/Q5_0/Q8_0</b>-Experten, deren Architektur llama.cpp kennt (Qwen3.6, Qwen3-MoE, DeepSeek, Mixtral, GLM-4.5-MoE, Laguna, LFM2.5, Mellum). Nicht: Dense-Modelle, IQ/Q2/Q3/MXFP4, zusammengelegte Gate+Up-Experten.",
-    "agent.intro": "Slipstream ist OpenAI-kompatibel. Ein Klick pro Agent: Config wird direkt gepatcht (Kilo/OpenCode) oder in die Zwischenablage gelegt. Bevorzuge die Live-Chat-Modell-ID (GET /v1/models); MLX kann zusätzlich Alias slipstream via model_settings anbieten. Agenten-Read-Timeouts (≥300s) für kalte PGRN-Prefills. Index-Embeddings bleiben :8090 (nomic) — Chat-Base :8080 ist nicht der Embedder. Optional: stream_options.include_usage=true.",
+    "agent.intro": "Slipstream ist OpenAI-kompatibel. Ein Klick pro Agent: Config wird direkt gepatcht (Kilo/OpenCode) oder in die Zwischenablage gelegt. Bevorzuge die Live-Chat-Modell-ID (GET /v1/models); MLX kann zusätzlich Alias slipstream via model_settings anbieten. Agenten-Read-Timeouts (≥600s) für lange erste Prompts. Index-Embeddings bleiben :8090 (nomic) — Chat-Base :8080 ist nicht der Embedder. Optional: stream_options.include_usage=true.",
     "agent.patch": "Einpatchen", "agent.copy": "Config kopieren", "agent.tagPatch": "1-Klick-Patch", "agent.tagCopy": "Werte / Config kopieren",
     "idx.setup": "Einrichten & starten", "idx.stop": "Alles stoppen",
     "idx.intro": "Ein Klick: Embed-Modell (~100 MB) + Qdrant (~30 MB) laden, beide starten und Agent patchen.",
@@ -1140,6 +1140,8 @@ const JOURNEY_I18N = {
     "agent.intro": "Slipstream speaks the OpenAI API on your Mac. Kilo Code and OpenCode are set up with one click; for any other editor, copy its config. The first answer after a start can take a while, so give your editor a request timeout of 300 s or more.",
     "agent.patched": "{name}: set up in {path}. Restart {app}.",
     "agent.copiedToast": "{name} config copied",
+    "agent.repatchLocal": "The model now runs with {ctx} tokens of context. Update the editor settings",
+    "agent.repatchedLocal": "Editor settings updated for {ctx} tokens of context. Restart the editor.",
     "connect.notRunning": "The model is not running yet. Start it (top right); your editor will reach it at the address below.",
     "connect.running": "The model is running. Your editor can connect now.",
     "sec.indexingOpt": "Codebase indexing",
@@ -1209,6 +1211,8 @@ const JOURNEY_I18N = {
     "agent.intro": "Slipstream spricht die OpenAI-API auf deinem Mac. Kilo Code und OpenCode werden mit einem Klick eingerichtet; für jeden anderen Editor die Config kopieren. Die erste Antwort nach einem Start kann dauern – gib deinem Editor ein Request-Timeout von 300 s oder mehr.",
     "agent.patched": "{name}: eingerichtet in {path}. {app} neu starten.",
     "agent.copiedToast": "{name}-Config kopiert",
+    "agent.repatchLocal": "Das Modell läuft jetzt mit {ctx} Tokens Kontext. Editor-Einstellungen anpassen",
+    "agent.repatchedLocal": "Editor-Einstellungen für {ctx} Tokens Kontext angepasst. Starte den Editor neu.",
     "connect.notRunning": "Das Modell läuft noch nicht. Starte es (oben rechts); dein Editor erreicht es dann unter der Adresse unten.",
     "connect.running": "Das Modell läuft. Dein Editor kann sich jetzt verbinden.",
     "sec.indexingOpt": "Codebase-Indexierung",
@@ -3073,9 +3077,10 @@ function computeReco() {
   else if (free >= 8) { cache = 6; band = "cons"; }
   else { cache = 4; band = "tight"; }
   // Engine RAM outside the expert cache that admission's fixed 2 GiB overhead does not see:
-  // the prompt cache (--cache-ram: 2 GiB on >= 32 GB, else 1 GiB) and the larger compute
-  // buffer of the 4096 prefill batch used for streamed runs (~+1 GiB, conservative).
-  const promptCacheGb = s.total_gib >= 32 ? 2 : 1;
+  // the prompt cache (--cache-ram = main.rs prompt_cache_mib: 2 GiB on >= 32 GB, 1.5 GiB on
+  // 20–32 GB so a title request cannot evict a 32k agent context (RESULTS E7), else 1 GiB) and
+  // the larger compute buffer of the 4096 prefill batch used for streamed runs (~+1 GiB).
+  const promptCacheGb = s.total_gib >= 32 ? 2 : s.total_gib >= 20 ? 1.5 : 1;
   const prefillBufGb = 1;
   const maxByFloor = Math.floor(free - resident - draftGb - headroom - postFloor - promptCacheGb - prefillBufGb);
   if (Number.isFinite(maxByFloor)) cache = Math.min(cache, Math.max(4, maxByFloor));
@@ -3610,6 +3615,7 @@ async function poll() {
   }
   if (REMOTE_PILL[state.pillMode]) { try { await refreshRemote(); } catch {} }
   state.running = sstate !== "down";
+  renderAgentRepatch();
   if (state.startPendingAt) {
     if (state.running) {
       state.startSawUp = true;
@@ -3714,7 +3720,7 @@ function embeddingsNote() {
 }
 /** Cold-prefill timeout hint for agent paste configs. */
 function agentTimeoutNote() {
-  return "Read timeout: 300s  # cold PGRN prefill";
+  return "Read timeout: 600s  # first answer to a long agent prompt can take 2-5 min";
 }
 /** Shared footer for copy snippets (timeout + embeddings + usage tip). */
 function agentSnippetFooter() {
@@ -3723,6 +3729,46 @@ function agentSnippetFooter() {
 /** This install's local API key (remote.rs): llama-server ignores it, the "Use another Mac"
  *  forwarder requires it, so one editor config works for both. Falls back to sk-local. */
 function apiKeyForEditors() { return state.apiKey || "sk-local"; }
+/** Context size to write into the editor config: the used Mac's n_ctx, else the context the
+ *  local engine was started with (runningCfg), else the Settings value. The editor must not
+ *  plan with more context than the server has (it would overflow) or less (it compacts early). */
+function editorCtx() {
+  const u = state.remote && state.remote.mode === "using" && state.remote.use;
+  if (u && u.state === "connected" && u.n_ctx) return Number(u.n_ctx);
+  if (state.running && state.runningCfg && state.runningCfg.ctx) return Number(state.runningCfg.ctx);
+  return +$("ctx").value || 40960;
+}
+/** Config for patch_kilo_config. max_out 0 = main.rs derives the output limit from ctx
+ *  (editor_output_limit); timeouts + small_model are merged in main.rs (merge_editor_config). */
+function editorPatchCfg(target, ctx) {
+  return { home: state.def ? state.def.home : "", base_url: BASE_URL, model: agentModelId(),
+           api_key: apiKeyForEditors(), ctx, max_out: 0, target };
+}
+/** The local engine runs with another context than the editor config was written for → the
+ *  ctx to re-patch for, else null (another Mac is handled by editorRepatchCtx). */
+function editorLocalRepatchCtx(running, runningCfg, remote, saved) {
+  if (!running || !runningCfg || !runningCfg.ctx || !saved || !(saved.targets || []).length) return null;
+  if (remote && remote.mode === "using") return null;
+  return Number(saved.ctx) === Number(runningCfg.ctx) ? null : Number(runningCfg.ctx);
+}
+function renderAgentRepatch() {
+  const b = $("agentRepatch");
+  if (!b) return;
+  const ctx = editorLocalRepatchCtx(state.running, state.runningCfg, state.remote, savedEditorPatch());
+  b.hidden = ctx === null;
+  if (ctx !== null) b.textContent = fillVars(t("agent.repatchLocal"), { ctx });
+}
+async function agentRepatchLocal() {
+  const saved = savedEditorPatch();
+  const ctx = editorLocalRepatchCtx(state.running, state.runningCfg, state.remote, saved);
+  if (ctx === null) return;
+  try {
+    for (const target of saved.targets) await invoke("patch_kilo_config", { cfg: editorPatchCfg(target, ctx) });
+    localStorage.setItem("slipstream.editorPatch", JSON.stringify({ targets: saved.targets, ctx }));
+    toast(fillVars(t("agent.repatchedLocal"), { ctx }));
+  } catch (e) { toast(String(e), true); }
+  renderAgentRepatch();
+}
 /** OpenAI-compatible paste block (Cline / Roo / Cursor). */
 function openaiCompatSnippet() {
   return `Base URL: ${BASE_URL}\nModel: ${agentModelId()}\nAPI Key: ${apiKeyForEditors()}\n${agentSnippetFooter()}`;
@@ -3741,10 +3787,10 @@ const AGENTS = [
     snippet: () => openaiCompatSnippet() },
   { id: "continue", name: "Continue", tag: "config.yaml-Snippet kopieren", action: "copy",
     how: "how.continue",
-    snippet: () => `models:\n  - name: Slipstream Local\n    provider: openai\n    model: ${agentModelId()}\n    apiBase: ${BASE_URL}\n    apiKey: ${apiKeyForEditors()}\n    requestOptions:\n      timeoutMs: 300000\n# ${embeddingsNote()}` },
+    snippet: () => `models:\n  - name: Slipstream Local\n    provider: openai\n    model: ${agentModelId()}\n    apiBase: ${BASE_URL}\n    apiKey: ${apiKeyForEditors()}\n    requestOptions:\n      timeoutMs: 600000\n# ${embeddingsNote()}` },
   { id: "aider", name: "aider", tag: ".aider.conf.yml-Snippet kopieren", action: "copy",
     how: "how.aider",
-    snippet: () => `openai-api-base: ${BASE_URL}\nopenai-api-key: ${apiKeyForEditors()}\nmodel: openai/${agentModelId()}\n# Raise timeouts for cold PGRN prefills (300s+)\n# ${embeddingsNote()}` },
+    snippet: () => `openai-api-base: ${BASE_URL}\nopenai-api-key: ${apiKeyForEditors()}\nmodel: openai/${agentModelId()}\n# Raise timeouts for long first prompts (600s+)\n# ${embeddingsNote()}` },
   { id: "codex", name: "Codex / Responses", tag: "Werte kopieren -> Responses API", action: "copy",
     how: "how.codex",
     snippet: () => `Responses URL: ${responsesUrl()}\nChat base (fallback): ${BASE_URL}\nModel: ${agentModelId()}\nAPI Key: ${apiKeyForEditors()}\n${agentTimeoutNote()}\n# Example: POST {model,input:[{role:"user",content:"hi"}]}` },
@@ -3772,10 +3818,8 @@ function renderAgents() {
 async function doAgent(a) {
   if (a.action === "patch") {
     try {
-      const path = await invoke("patch_kilo_config", {
-        cfg: { home: state.def ? state.def.home : "", base_url: BASE_URL, model: agentModelId(),
-               api_key: apiKeyForEditors(), ctx: +$("ctx").value, max_out: 4096, target: a.target },
-      });
+      const ctx = editorCtx();
+      const path = await invoke("patch_kilo_config", { cfg: editorPatchCfg(a.target, ctx) });
       const note = fillVars(t("agent.patched"), { name: a.name, path: "\u0000", app: a.restart });
       $("agentNote").textContent = "";
       const [before, after] = note.split("\u0000");
@@ -3786,7 +3830,8 @@ async function doAgent(a) {
       // M5: remember what the editor config was written for (re-patch offer for another Mac)
       const prev = savedEditorPatch() || { targets: [] };
       const targets = Array.from(new Set([...(prev.targets || []), a.target]));
-      localStorage.setItem("slipstream.editorPatch", JSON.stringify({ targets, ctx: +$("ctx").value }));
+      localStorage.setItem("slipstream.editorPatch", JSON.stringify({ targets, ctx }));
+      renderAgentRepatch();
     } catch (e) { toast(String(e), true); }
   } else {
     try {
@@ -3874,9 +3919,7 @@ async function setupIndexing() {
     }
     idxStep(t("idx.step4"));
     await waitUntil(async () => { const s = await idxStatus(); return s.emb_state === "ready" && s.qdrant_running; }, 60);
-    await invoke("patch_kilo_config", {
-      cfg: { home: state.def.home, base_url: "http://127.0.0.1:8080/v1", model: "slipstream", api_key: apiKeyForEditors(), ctx: +$("ctx").value, max_out: 4096 },
-    });
+    await invoke("patch_kilo_config", { cfg: editorPatchCfg("kilo", editorCtx()) });
     idxStep(t("idx.doneStep"));
     toast(t("idx.doneToast"));
   } catch (e) { idxStep(""); toast(String(e), true); }
@@ -6241,10 +6284,7 @@ async function macsRepatch() {
   if (ctx === null) return;
   try {
     for (const target of saved.targets) {
-      await invoke("patch_kilo_config", {
-        cfg: { home: state.def ? state.def.home : "", base_url: BASE_URL, model: agentModelId(),
-               api_key: apiKeyForEditors(), ctx, max_out: 4096, target },
-      });
+      await invoke("patch_kilo_config", { cfg: editorPatchCfg(target, ctx) });
     }
     localStorage.setItem("slipstream.editorPatch", JSON.stringify({ targets: saved.targets, ctx }));
     toast(fillVars(t("macs.repatched"), { name: remoteName(r), ctx }));
@@ -6296,6 +6336,7 @@ function initMacs() {
   };
   $("macsStopUsing").onclick = stopUsingRemote;
   $("macsRepatch").onclick = macsRepatch;
+  if ($("agentRepatch")) $("agentRepatch").onclick = agentRepatchLocal;
   // asleep / off: back to this Mac's own model in one click
   $("macsUseLocal").onclick = async () => {
     await stopUsingRemote();
