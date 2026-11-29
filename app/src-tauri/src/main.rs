@@ -2021,6 +2021,17 @@ struct KiloConfig {
     max_out: u32,
     #[serde(default)]
     target: String, // "kilo" (default) or "opencode" - same provider schema, different path
+    /// "full" (default: the first "Set up" / "Patch in") or "limits_only" (the context re-patch
+    /// offers and the indexing setup): limits_only touches only `models.<id>.limit`, the base URL
+    /// and the API key — never `model` / `small_model`, so a model the user picked later stays.
+    #[serde(default)]
+    mode: String,
+}
+
+impl KiloConfig {
+    fn limits_only(&self) -> bool {
+        self.mode == "limits_only"
+    }
 }
 
 /// Request timeouts for the editor's provider entry (ms). Schema: `provider.<id>.options`
@@ -2031,6 +2042,10 @@ struct KiloConfig {
 /// `timeout` bounds the whole request (older OpenCode/Kilo builds default it to 300 s), so it
 /// also has to cover the answer itself. bench/RESULTS.md "E7".
 const EDITOR_TIMEOUTS_MS: [(&str, u64); 3] = [("timeout", 1_800_000), ("headerTimeout", 600_000), ("chunkTimeout", 600_000)];
+
+/// The AI SDK package Slipstream's provider entry uses. A user's own package in an existing
+/// entry is kept (review D8).
+const EDITOR_NPM: &str = "@ai-sdk/openai-compatible";
 
 /// Output tokens the editor may ask for. OpenCode/Kilo reserve `limit.output` out of
 /// `limit.context` before they compact, so a large value compacts early and a small one cuts
@@ -2044,37 +2059,173 @@ fn editor_output_limit(ctx: u32, requested: u32) -> u32 {
 }
 
 /// The editor config file for `target` ("kilo" default, "opencode") under `home`.
-fn editor_config_path(home: &str, target: &str) -> (String, String) {
-    let (dir, fname) = match target {
-        "opencode" => (format!("{home}/.config/opencode"), "opencode.json"),
-        _ => (format!("{home}/.config/kilo"), "kilo.jsonc"),
+fn editor_config_path(home: &str, target: &str) -> std::path::PathBuf {
+    let rel = match target {
+        "opencode" => ".config/opencode/opencode.json",
+        _ => ".config/kilo/kilo.jsonc",
     };
-    let path = format!("{dir}/{fname}");
-    (dir, path)
+    std::path::Path::new(home).join(rel)
+}
+
+/// What Slipstream wrote into one editor config last time (review D6), kept in app data
+/// (`<home>/Library/Application Support/Slipstream/editor_patch.json`, keyed by the config
+/// path): a `small_model` equal to one of these is ours to update; any other value is the user's.
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+struct EditorMarker {
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    small_model: Option<String>,
+}
+
+fn editor_marker_path(home: &str) -> std::path::PathBuf {
+    std::path::Path::new(home).join("Library/Application Support/Slipstream/editor_patch.json")
+}
+
+fn read_editor_markers(path: &std::path::Path) -> std::collections::BTreeMap<String, EditorMarker> {
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Best effort: a lost marker only means the next "Set up" treats a peregrine small_model it
+/// did not write as the user's (the safe side).
+fn write_editor_markers(path: &std::path::Path, markers: &std::collections::BTreeMap<String, EditorMarker>) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(bytes) = serde_json::to_vec_pretty(markers) {
+        let _ = std::fs::write(path, bytes);
+    }
+}
+
+/// Unique temp names (review D9): pid + a process-wide counter + the clock, so two patches in
+/// flight (two windows, a re-patch racing "Set up") never open the same temp file.
+static EDITOR_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn editor_tmp_path(base: &std::path::Path) -> std::path::PathBuf {
+    let seq = EDITOR_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+    std::path::PathBuf::from(format!("{}.slipstream-tmp-{}-{seq}-{nanos}", base.display(), std::process::id()))
+}
+
+/// A new 0600 temp file (`create_new`) next to `dest`, written and fsynced. The caller renames it.
+fn write_private_tmp(dest: &std::path::Path, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = editor_tmp_path(dest);
+    let result = (|| {
+        let mut f = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()
+    })();
+    match result {
+        Ok(()) => Ok(tmp),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/// How an editor config was written: the backup of the previous file, and whether `path` was a
+/// symlink (the real file lives elsewhere, e.g. a dotfiles repo, and now carries the API key).
+#[derive(Debug)]
+struct ConfigWrite {
+    backup: Option<std::path::PathBuf>,
+    symlink: bool,
 }
 
 /// Write an editor config that carries this install's local token (security review M2):
-/// a new temp file opened 0600 (`create_new`) in the same folder, fsync, rename over the old
-/// file — never `fs::write` with the umask's 0644. A folder we create is 0700; an existing
-/// folder keeps its mode (it is the editor's, not ours).
-fn write_private_config(dir: &str, path: &str, contents: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    if !std::path::Path::new(dir).exists() {
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    }
-    let tmp = format!("{path}.slipstream-tmp-{}", std::process::id());
-    let _ = std::fs::remove_file(&tmp);
+/// a new temp file opened 0600 (`create_new`, unique name) in the target's folder, fsync,
+/// rename over the old file — never `fs::write` with the umask's 0644. A folder we create is
+/// 0700; an existing folder keeps its mode (it is the editor's, not ours).
+/// - Review D2: right before the rename the previous file is copied to `<path>.slipstream-bak`
+///   (0600, replaces the previous backup); no backup, no rewrite.
+/// - Review D4: a symlinked config is resolved and the rename goes onto the link's target, so
+///   the link (dotfiles setups) survives. The backup stays next to the link, not in the repo.
+fn write_private_config(path: &std::path::Path, contents: &str) -> std::io::Result<ConfigWrite> {
+    use std::os::unix::fs::DirBuilderExt;
+    let symlink = std::fs::symlink_metadata(path).map_or(false, |m| m.file_type().is_symlink());
+    let target = if symlink {
+        std::fs::canonicalize(path)?
+    } else {
+        if let Some(dir) = path.parent() {
+            if !dir.exists() {
+                std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+            }
+        }
+        path.to_path_buf()
+    };
+    let old = match std::fs::read(&target) {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let tmp = write_private_tmp(&target, contents.as_bytes())?;
     let result = (|| {
-        let mut f = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
-        f.write_all(contents.as_bytes())?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, path)
+        let backup = match old {
+            Some(bytes) => {
+                let bak = std::path::PathBuf::from(format!("{}.slipstream-bak", path.display()));
+                let bak_tmp = write_private_tmp(&bak, &bytes)?;
+                if let Err(e) = std::fs::rename(&bak_tmp, &bak) {
+                    let _ = std::fs::remove_file(&bak_tmp);
+                    return Err(e);
+                }
+                Some(bak)
+            }
+            None => None,
+        };
+        std::fs::rename(&tmp, &target)?;
+        Ok(ConfigWrite { backup, symlink })
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     result
+}
+
+/// An editor config as read from disk: missing (start fresh) or a parsed JSON object.
+enum EditorFile {
+    Missing,
+    Json(Value),
+}
+
+/// Read an editor config without ever losing it (review D1). Only `NotFound` (and an empty
+/// file) means "start fresh"; any other read error and anything that is not a plain JSON object
+/// — JSONC comments, trailing commas, invalid JSON, not UTF-8 — is refused, and the caller does
+/// not write. A UTF-8 BOM is stripped before parsing; the file is then written back without it
+/// (decision: both editors read BOM-less JSON, and the parse succeeded, so nothing is lost).
+fn read_editor_config(path: &std::path::Path) -> Result<EditorFile, String> {
+    let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let not_json = || {
+        ui_err(
+            "config_not_json",
+            &[("file", file.clone())],
+            format!("{file} has comments or isn't plain JSON — Slipstream didn't change it. Copy these settings instead:"),
+        )
+    };
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        // a dangling symlink also reads as NotFound: that is not "no config", refuse it
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::fs::symlink_metadata(path).is_err() => {
+            return Ok(EditorFile::Missing)
+        }
+        Err(e) => {
+            return Err(ui_err(
+                "config_unreadable",
+                &[("file", file.clone())],
+                format!("Could not read {} — Slipstream didn't change it. Copy these settings instead: {e}", path.display()),
+            ))
+        }
+    };
+    let text = String::from_utf8(bytes).map_err(|_| not_json())?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    if text.trim().is_empty() {
+        return Ok(EditorFile::Missing);
+    }
+    match serde_json::from_str::<Value>(text) {
+        Ok(v) if v.is_object() => Ok(EditorFile::Json(v)),
+        _ => Err(not_json()),
+    }
 }
 
 /// Get `parent[key]` as a JSON object, replacing a non-object value (a broken entry) with {}.
@@ -2086,112 +2237,224 @@ fn obj_entry<'a>(parent: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<S
     v.as_object_mut().unwrap()
 }
 
+/// Where the provider entry lives (review D7). Both schemas (opencode.ai/config.json,
+/// app.kilo.ai/config.json, fetched 2026-11-29) mark `provider` deprecated in favour of
+/// `providers` (`package`, `settings.{timeout,headerTimeout,chunkTimeout,...}` with free extra
+/// keys, `models.<id>.{name,capabilities,limit}`, additionalProperties false). Older editor
+/// versions only know `provider`, so: where `peregrine` already is wins; else a file that uses
+/// `providers` gets the new shape; else `provider`. Never both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ProviderShape {
+    Legacy,    // provider.peregrine.{npm, options.{baseURL,apiKey,timeouts}, models.<id>.tool_call}
+    Providers, // providers.peregrine.{package, settings.{baseURL,apiKey,timeouts}, models.<id>.capabilities.tools}
+}
+
+fn provider_shape(obj: &Map<String, Value>) -> ProviderShape {
+    let has_peregrine = |k: &str| obj.get(k).and_then(|p| p.get("peregrine")).is_some();
+    if has_peregrine("providers") {
+        ProviderShape::Providers
+    } else if has_peregrine("provider") {
+        ProviderShape::Legacy
+    } else if obj.get("providers").map_or(false, |p| p.is_object()) {
+        ProviderShape::Providers
+    } else {
+        ProviderShape::Legacy
+    }
+}
+
 /// Merge Slipstream's provider + model into an editor config (OpenCode / Kilo, same schema).
-/// Only what the connection needs is set; every other key the user has stays as it is:
-/// - `provider.peregrine`: npm package, base URL and this install's token (always — that is the
-///   connection), timeouts only where the user has none, other providers untouched;
+/// Only what the connection needs is set; every other key the user has stays where it is
+/// (serde_json `preserve_order`: key order kept, new keys appended — review D3):
+/// - the provider entry (`provider.peregrine` or `providers.peregrine`, see provider_shape):
+///   base URL and this install's token always (that is the connection); package (`npm` /
+///   `package`) only if missing, empty or ours (D8); timeouts only where the user has none;
+///   other providers untouched;
 /// - `models.<id>.limit`: context = the server's real context, output = editor_output_limit
 ///   (always: a stale limit makes the editor overflow the server or compact too late);
-/// - `model` = peregrine/<id> (the point of "Set up"); `small_model` (title, commit message) =
-///   the same local model unless the user picked another one — Kilo otherwise sends titles to
-///   its cloud gateway when signed in. A short side request does not evict the agent's context
-///   (bench/RESULTS.md "E7"), so no second model or slot is needed.
-/// - removes `experimental.codebase_search`, written by older Slipstream versions: neither
-///   schema knows it and both forbid unknown `experimental` keys.
+/// - full mode only (D5): `model` = peregrine/<id>, `$schema`, model name + tool flag, and the
+///   removal of `experimental.codebase_search` (older Slipstream versions wrote it; neither
+///   schema knows it). `small_model` (titles, commit messages; marked deprecated in OpenCode's
+///   schema but still read, and Kilo's schema still lists it) = the local model only when
+///   unset, or when it is what Slipstream wrote last time (`prev`), or equals the previous
+///   peregrine `model` (D6) — any other value, incl. another peregrine/* model, is the user's.
+/// limits_only mode never touches `model` / `small_model`; it only creates the package, name and
+/// timeouts when there is no peregrine entry yet (a provider without a package cannot connect).
 /// No `"permission"` is added (review M3: no shell auto-approval); the user's own stays.
-fn merge_editor_config(root: &mut Value, cfg: &KiloConfig, api_key: &str) {
+/// Returns what to remember for the next patch (EditorMarker).
+fn merge_editor_config(root: &mut Value, cfg: &KiloConfig, api_key: &str, prev: &EditorMarker) -> EditorMarker {
     if !root.is_object() {
         *root = json!({});
     }
+    let full = !cfg.limits_only();
     let obj = root.as_object_mut().unwrap();
-    let schema = if cfg.target == "opencode" { "https://opencode.ai/config.json" } else { "https://app.kilo.ai/config.json" };
-    // A `$schema` the user points elsewhere stays; ours (or a wrong one we wrote before) is set.
-    let ours = |v: &Value| matches!(v.as_str(), None | Some("https://opencode.ai/config.json") | Some("https://app.kilo.ai/config.json"));
-    if obj.get("$schema").map_or(true, ours) {
-        obj.insert("$schema".into(), json!(schema));
-    }
     let model_ref = format!("peregrine/{}", cfg.model);
-    obj.insert("model".into(), json!(model_ref));
-    let small_is_ours = match obj.get("small_model") {
-        None | Some(Value::Null) => true,
-        Some(v) => v.as_str().map_or(false, |s| s.starts_with("peregrine/")),
-    };
-    if small_is_ours {
-        obj.insert("small_model".into(), json!(model_ref));
+    let mut next = prev.clone();
+    if full {
+        let schema = if cfg.target == "opencode" { "https://opencode.ai/config.json" } else { "https://app.kilo.ai/config.json" };
+        // A `$schema` the user points elsewhere stays; ours (or a wrong one we wrote before) is set.
+        let ours = |v: &Value| matches!(v.as_str(), None | Some("https://opencode.ai/config.json") | Some("https://app.kilo.ai/config.json"));
+        if obj.get("$schema").map_or(true, ours) {
+            obj.insert("$schema".into(), json!(schema));
+        }
+        let old_model = obj.get("model").and_then(|v| v.as_str()).map(str::to_string);
+        obj.insert("model".into(), json!(model_ref));
+        let small_is_ours = match obj.get("small_model") {
+            None | Some(Value::Null) => true,
+            Some(Value::String(s)) => {
+                prev.small_model.as_deref() == Some(s.as_str())
+                    || prev.model.as_deref() == Some(s.as_str())
+                    || (s.starts_with("peregrine/") && old_model.as_deref() == Some(s.as_str()))
+            }
+            Some(_) => false,
+        };
+        if small_is_ours {
+            obj.insert("small_model".into(), json!(model_ref));
+        }
+        next = EditorMarker { model: Some(model_ref.clone()), small_model: small_is_ours.then(|| model_ref.clone()) };
     }
 
-    let entry = obj_entry(obj_entry(obj, "provider"), "peregrine");
-    entry.insert("npm".into(), json!("@ai-sdk/openai-compatible"));
-    entry.entry("name").or_insert_with(|| json!("Peregrine Local"));
-    let opts = obj_entry(entry, "options");
+    let shape = provider_shape(obj);
+    let (map_key, pkg_key, opts_key) = match shape {
+        ProviderShape::Legacy => ("provider", "npm", "options"),
+        ProviderShape::Providers => ("providers", "package", "settings"),
+    };
+    let providers = obj_entry(obj, map_key);
+    let created = !providers.get("peregrine").map_or(false, |v| v.is_object());
+    let entry = obj_entry(providers, "peregrine");
+    if full || created {
+        let keep_pkg = matches!(entry.get(pkg_key), Some(Value::String(s)) if !s.is_empty() && s != EDITOR_NPM);
+        if !keep_pkg {
+            entry.insert(pkg_key.into(), json!(EDITOR_NPM));
+        }
+        entry.entry("name").or_insert_with(|| json!("Peregrine Local"));
+    }
+    let opts = obj_entry(entry, opts_key);
     opts.insert("baseURL".into(), json!(cfg.base_url));
     opts.insert("apiKey".into(), json!(api_key));
-    for (k, ms) in EDITOR_TIMEOUTS_MS {
-        opts.entry(k).or_insert_with(|| json!(ms));
+    if full || created {
+        for (k, ms) in EDITOR_TIMEOUTS_MS {
+            opts.entry(k).or_insert_with(|| json!(ms));
+        }
     }
-    let model = obj_entry(obj_entry(entry, "models"), &cfg.model);
-    model.entry("name").or_insert_with(|| json!("Slipstream (local SSD-streaming)"));
-    model.insert("tool_call".into(), json!(true));
+    let models = obj_entry(entry, "models");
+    let model_created = !models.get(&cfg.model).map_or(false, |v| v.is_object());
+    let model = obj_entry(models, &cfg.model);
+    if full || model_created {
+        model.entry("name").or_insert_with(|| json!("Slipstream (local SSD-streaming)"));
+        match shape {
+            ProviderShape::Legacy => {
+                model.insert("tool_call".into(), json!(true));
+            }
+            ProviderShape::Providers => {
+                obj_entry(model, "capabilities").insert("tools".into(), json!(true));
+            }
+        }
+    }
     let limit = obj_entry(model, "limit");
     limit.insert("context".into(), json!(cfg.ctx));
     limit.insert("output".into(), json!(editor_output_limit(cfg.ctx, cfg.max_out)));
 
-    let drop_exp = match obj.get_mut("experimental").and_then(|e| e.as_object_mut()) {
-        Some(e) => {
-            e.remove("codebase_search");
-            e.is_empty()
+    if full {
+        let drop_exp = match obj.get_mut("experimental").and_then(|e| e.as_object_mut()) {
+            Some(e) => {
+                e.shift_remove("codebase_search");
+                e.is_empty()
+            }
+            None => false,
+        };
+        if drop_exp {
+            obj.shift_remove("experimental");
         }
-        None => false,
-    };
-    if drop_exp {
-        obj.remove("experimental");
     }
+    next
 }
 
-/// Patch an agent's global config in place (merge_editor_config). Kilo + OpenCode share this
-/// schema; the user just restarts the editor afterwards - no export/import copy-paste.
-/// A file that does not parse as a JSON object (e.g. a kilo.jsonc with // comments) is replaced
-/// by a clean valid one.
+/// One patch of one editor config file: read (refusing anything that is not plain JSON —
+/// review D1), merge, write privately with a backup (D2, D4), remember what was written (D6).
+/// `marker_path` is injectable so tests never touch the real app data.
+fn patch_editor_file(path: &std::path::Path, cfg: &KiloConfig, api_key: &str, marker_path: &std::path::Path) -> Result<Value, String> {
+    let mut root = match read_editor_config(path)? {
+        EditorFile::Missing => json!({}),
+        EditorFile::Json(v) => v,
+    };
+    let key = path.display().to_string();
+    let mut markers = read_editor_markers(marker_path);
+    let prev = markers.get(&key).cloned().unwrap_or_default();
+    let next = merge_editor_config(&mut root, cfg, api_key, &prev);
+    let out = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    let w = write_private_config(path, &(out + "\n"))
+        .map_err(|e| ui_err("write_error", &[], format!("Could not write {key}: {e}")))?;
+    if next != prev {
+        markers.insert(key.clone(), next);
+        write_editor_markers(marker_path, &markers);
+    }
+    Ok(json!({ "path": key, "backup": w.backup.map(|b| b.display().to_string()), "symlink": w.symlink }))
+}
+
+/// Patch an agent's global config in place (patch_editor_file). Kilo + OpenCode share this
+/// schema; the user just restarts the editor afterwards. A file that is not plain JSON (e.g. a
+/// kilo.jsonc with // comments) is left untouched and the window shows the settings to copy
+/// (editor_config_snippet). Returns `{path, backup, symlink}`.
 #[tauri::command]
-fn patch_kilo_config(cfg: KiloConfig) -> Result<String, String> {
-    let (dir, path) = editor_config_path(&cfg.home, &cfg.target);
-    let mut root: Value = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .filter(|v| v.is_object())
-        .unwrap_or_else(|| json!({}));
+fn patch_kilo_config(cfg: KiloConfig) -> Result<Value, String> {
+    let path = editor_config_path(&cfg.home, &cfg.target);
     // Always this install's local token (remote.rs "API key decision"): llama-server ignores
     // it, the forwarder requires it — the same config works locally and with another Mac.
     let api_key = remote::api_key().unwrap_or_else(|_| cfg.api_key.clone());
-    merge_editor_config(&mut root, &cfg, &api_key);
-    let out = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
-    write_private_config(&dir, &path, &(out + "\n"))
-        .map_err(|e| ui_err("write_error", &[], format!("Could not write {path}: {e}")))?;
-    Ok(path)
+    patch_editor_file(&path, &cfg, &api_key, &editor_marker_path(&cfg.home))
+}
+
+/// The settings to paste by hand when a config could not be patched (review D1): what a full
+/// patch of an empty file writes, in the `provider` shape every editor version reads.
+#[tauri::command]
+fn editor_config_snippet(cfg: KiloConfig) -> Result<String, String> {
+    let api_key = remote::api_key().unwrap_or_else(|_| cfg.api_key.clone());
+    editor_snippet(cfg, &api_key)
+}
+
+fn editor_snippet(mut cfg: KiloConfig, api_key: &str) -> Result<String, String> {
+    cfg.mode = "full".into();
+    let mut v = json!({});
+    merge_editor_config(&mut v, &cfg, api_key, &EditorMarker::default());
+    if let Some(o) = v.as_object_mut() {
+        o.shift_remove("$schema");
+    }
+    serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
 }
 
 /// After "Regenerate key": put the new key into every editor config Slipstream patched
-/// before (provider `peregrine` present); other files and keys are left alone. Returns the
-/// updated paths.
-fn update_editor_keys(home: &str, key: &str) -> Vec<String> {
-    let mut done = Vec::new();
+/// before (a `peregrine` provider entry in either shape); other files and keys are left alone.
+/// Returns (updated paths, skipped paths): a config that exists but cannot be read or is not
+/// plain JSON still holds the old key, and the window says so (review D10).
+fn update_editor_keys(home: &str, key: &str) -> (Vec<String>, Vec<String>) {
+    let (mut done, mut skipped) = (Vec::new(), Vec::new());
     for target in ["kilo", "opencode"] {
-        let (dir, path) = editor_config_path(home, target);
-        let Some(mut root) = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        else {
-            continue;
+        let path = editor_config_path(home, target);
+        let shown = path.display().to_string();
+        let mut root = match read_editor_config(&path) {
+            Ok(EditorFile::Missing) => continue,
+            Ok(EditorFile::Json(v)) => v,
+            Err(_) => {
+                skipped.push(shown);
+                continue;
+            }
         };
-        let Some(opts) = root.pointer_mut("/provider/peregrine/options").and_then(|o| o.as_object_mut()) else {
-            continue;
-        };
-        opts.insert("apiKey".into(), json!(key));
-        if let Ok(out) = serde_json::to_string_pretty(&root) {
-            if write_private_config(&dir, &path, &(out + "\n")).is_ok() {
-                done.push(path);
+        let mut hit = false;
+        for ptr in ["/provider/peregrine/options", "/providers/peregrine/settings"] {
+            if let Some(opts) = root.pointer_mut(ptr).and_then(|o| o.as_object_mut()) {
+                opts.insert("apiKey".into(), json!(key));
+                hit = true;
             }
         }
+        if !hit {
+            continue;
+        }
+        match serde_json::to_string_pretty(&root).ok().map(|out| write_private_config(&path, &(out + "\n"))) {
+            Some(Ok(_)) => done.push(shown),
+            _ => skipped.push(shown),
+        }
     }
-    done
+    (done, skipped)
 }
 
 /// "Regenerate key" (Connect editor, review M2): a new local token, the forwarder restarted
@@ -2199,8 +2462,8 @@ fn update_editor_keys(home: &str, key: &str) -> Vec<String> {
 #[tauri::command]
 async fn regenerate_api_key(home: String, rs: State<'_, remote::RemoteState>) -> Result<Value, String> {
     let key = rs.regenerate_key().await?;
-    let patched = update_editor_keys(&home, &key);
-    Ok(json!({ "key": key, "patched": patched }))
+    let (patched, skipped) = update_editor_keys(&home, &key);
+    Ok(json!({ "key": key, "patched": patched, "skipped": skipped }))
 }
 
 #[cfg(test)]
@@ -2217,7 +2480,12 @@ mod editor_patch_tests {
             ctx: 40960,
             max_out: 4096,
             target: target.into(),
+            mode: String::new(),
         }
+    }
+
+    fn mode_of(p: &std::path::Path) -> u32 {
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
 
     /// Review M2/M3: the token-bearing configs are 0600 (also an existing 0644 file), no
@@ -2228,9 +2496,11 @@ mod editor_patch_tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().to_str().unwrap().to_string();
         std::env::set_var("SLIPSTREAM_P2P_DIR", tmp.path().join("p2p"));
-        let mode = |p: &str| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let mode = |p: &str| mode_of(std::path::Path::new(p));
         // kilo: fresh file
-        let k = patch_kilo_config(cfg(&home, "kilo")).unwrap();
+        let r = patch_kilo_config(cfg(&home, "kilo")).unwrap();
+        let k = r["path"].as_str().unwrap().to_string();
+        assert_eq!(r["backup"], Value::Null, "nothing to back up for a new file");
         assert_eq!(mode(&k), 0o600);
         assert_eq!(mode(&format!("{home}/.config/kilo")), 0o700);
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&k).unwrap()).unwrap();
@@ -2249,16 +2519,22 @@ mod editor_patch_tests {
         assert_eq!(old.len(), 64);
         // regenerate → both configs carry the new key, still 0600
         let new = p2p_forward::regenerate_token(&tmp.path().join("p2p/local.token")).unwrap();
-        let patched = update_editor_keys(&home, &new);
+        let (patched, skipped) = update_editor_keys(&home, &new);
         assert_eq!(patched.len(), 2);
+        assert!(skipped.is_empty());
         for p in [&k, &o] {
             assert_eq!(mode(p), 0o600);
             let v: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
             assert_eq!(v["provider"]["peregrine"]["options"]["apiKey"], json!(new));
         }
-        // no temp files left
-        let names: Vec<_> = std::fs::read_dir(format!("{home}/.config/opencode")).unwrap().map(|e| e.unwrap().file_name()).collect();
-        assert_eq!(names.len(), 1, "{names:?}");
+        // no temp files left: only the config and its backup (0600)
+        let mut names: Vec<_> = std::fs::read_dir(format!("{home}/.config/opencode"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["opencode.json", "opencode.json.slipstream-bak"], "{names:?}");
+        assert_eq!(mode(&format!("{o}.slipstream-bak")), 0o600);
         std::env::remove_var("SLIPSTREAM_P2P_DIR");
     }
 
@@ -2287,26 +2563,29 @@ mod editor_patch_tests {
     fn fresh_config_has_timeouts_limits_and_local_small_model() {
         for target in ["kilo", "opencode"] {
             let mut v = json!({});
-            merge_editor_config(&mut v, &cfg("/h", target), "tok");
+            let m = merge_editor_config(&mut v, &cfg("/h", target), "tok", &EditorMarker::default());
+            assert_eq!(m, EditorMarker { model: Some("peregrine/slipstream".into()), small_model: Some("peregrine/slipstream".into()) });
             let o = &v["provider"]["peregrine"]["options"];
             assert_eq!(o["baseURL"], json!("http://127.0.0.1:8080/v1"));
             assert_eq!(o["apiKey"], json!("tok"));
             assert!(o["headerTimeout"].as_u64().unwrap() >= 600_000, "{v}");
             assert!(o["chunkTimeout"].as_u64().unwrap() >= 600_000, "{v}");
             assert!(o["timeout"].as_u64().unwrap() >= 600_000, "{v}");
+            assert_eq!(v["provider"]["peregrine"]["npm"], json!(EDITOR_NPM));
             let m = &v["provider"]["peregrine"]["models"]["slipstream"];
             assert_eq!(m["limit"], json!({"context": 40960, "output": 4096}), "explicit max_out 4096 from cfg()");
             assert_eq!(m["tool_call"], json!(true));
             assert_eq!(v["model"], json!("peregrine/slipstream"));
             assert_eq!(v["small_model"], json!("peregrine/slipstream"));
             assert!(v.get("permission").is_none() && v.get("experimental").is_none(), "{v}");
+            assert!(v.get("providers").is_none(), "never both shapes: {v}");
             let schema = if target == "opencode" { "https://opencode.ai/config.json" } else { "https://app.kilo.ai/config.json" };
             assert_eq!(v["$schema"], json!(schema));
         }
         let mut auto = cfg("/h", "kilo");
         auto.max_out = 0;
         let mut v = json!({});
-        merge_editor_config(&mut v, &auto, "tok");
+        merge_editor_config(&mut v, &auto, "tok", &EditorMarker::default());
         assert_eq!(v["provider"]["peregrine"]["models"]["slipstream"]["limit"]["output"], json!(8192));
     }
 
@@ -2338,7 +2617,8 @@ mod editor_patch_tests {
         let mut c = cfg("/h", "opencode");
         c.ctx = 16384;
         c.max_out = 0;
-        merge_editor_config(&mut v, &c, "tok");
+        let m = merge_editor_config(&mut v, &c, "tok", &EditorMarker::default());
+        assert_eq!(m.small_model, None, "the user's small model is not ours");
         assert_eq!(v["$schema"], json!("https://example.com/my-schema.json"));
         assert_eq!(v["model"], json!("peregrine/slipstream"));
         assert_eq!(v["small_model"], json!("anthropic/haiku"), "user's small model kept");
@@ -2360,15 +2640,373 @@ mod editor_patch_tests {
         assert_eq!(m["limit"], json!({"context": 16384, "output": 3072}));
         // re-patch for a larger context (local ctx change / another Mac): only the limit moves
         c.ctx = 65536;
-        merge_editor_config(&mut v, &c, "tok");
+        c.mode = "limits_only".into();
+        merge_editor_config(&mut v, &c, "tok", &EditorMarker::default());
         assert_eq!(v["provider"]["peregrine"]["models"]["slipstream"]["limit"], json!({"context": 65536, "output": 8192}));
         assert_eq!(v["provider"]["peregrine"]["options"]["headerTimeout"], json!(900000));
         // only codebase_search in experimental -> the empty object goes too; a small_model that
-        // points at an older peregrine id follows the new id
-        let mut w = json!({"experimental": {"codebase_search": true}, "small_model": "peregrine/old"});
-        merge_editor_config(&mut w, &cfg("/h", "kilo"), "tok");
+        // mirrored the old peregrine model (older Slipstream wrote both) follows the new id
+        let mut w = json!({"experimental": {"codebase_search": true}, "model": "peregrine/old", "small_model": "peregrine/old"});
+        merge_editor_config(&mut w, &cfg("/h", "kilo"), "tok", &EditorMarker::default());
         assert!(w.get("experimental").is_none(), "{w}");
         assert_eq!(w["small_model"], json!("peregrine/slipstream"));
+    }
+
+    // ---- review fixes (D1–D10) -----------------------------------------------------------
+
+    struct Sandbox {
+        _tmp: tempfile::TempDir,
+        home: String,
+        marker: std::path::PathBuf,
+    }
+
+    fn sandbox() -> Sandbox {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().to_str().unwrap().to_string();
+        let marker = tmp.path().join("appdata/editor_patch.json");
+        Sandbox { _tmp: tmp, home, marker }
+    }
+
+    fn put(path: &std::path::Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn read_json(path: &std::path::Path) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// D1: JSONC comments, trailing commas, invalid JSON, non-objects, non-UTF-8 and unreadable
+    /// files are never rewritten: byte-identical afterwards, a coded error, no backup, no temp.
+    #[test]
+    fn d1_unparseable_or_unreadable_config_is_left_untouched() {
+        let s = sandbox();
+        let path = editor_config_path(&s.home, "kilo");
+        let cases: [&[u8]; 6] = [
+            b"{\n  // my comment\n  \"model\": \"anthropic/claude\"\n}\n",
+            b"{\"model\": \"anthropic/claude\",}\n",
+            b"{\"model\": ",
+            b"[1, 2]",
+            b"/* block */ {}",
+            b"{\"model\": \"\xff\xfe\"}",
+        ];
+        for bytes in cases {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, bytes).unwrap();
+            let err = patch_editor_file(&path, &cfg(&s.home, "kilo"), "tok", &s.marker).unwrap_err();
+            assert!(err.starts_with("[config_not_json file=kilo.jsonc]"), "{err}");
+            assert!(err.contains("has comments or isn't plain JSON — Slipstream didn't change it. Copy these settings instead:"), "{err}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes, "file must stay byte-identical");
+        }
+        // unreadable (0000): refused with its own code, untouched
+        std::fs::write(&path, b"{\"model\": \"x\"}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&path).is_err() {
+            let err = patch_editor_file(&path, &cfg(&s.home, "kilo"), "tok", &s.marker).unwrap_err();
+            assert!(err.starts_with("[config_unreadable file=kilo.jsonc]"), "{err}");
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"model\": \"x\"}");
+        // a dangling symlink is not "no config"
+        let oc = editor_config_path(&s.home, "opencode");
+        std::fs::create_dir_all(oc.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(s._tmp.path().join("nowhere.json"), &oc).unwrap();
+        assert!(patch_editor_file(&oc, &cfg(&s.home, "opencode"), "tok", &s.marker).unwrap_err().starts_with("[config_unreadable"));
+        assert!(!s._tmp.path().join("nowhere.json").exists());
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names.len(), 1, "no backup or temp file for a refused patch: {names:?}");
+        assert!(!s.marker.exists(), "nothing remembered for a refused patch");
+    }
+
+    /// D1: a missing file (and its folder) is created; an empty file counts as missing; a UTF-8
+    /// BOM is stripped and the merged file is written back without it.
+    #[test]
+    fn d1_missing_file_is_created_and_bom_is_stripped() {
+        let s = sandbox();
+        let path = editor_config_path(&s.home, "kilo");
+        assert!(!path.exists());
+        let r = patch_editor_file(&path, &cfg(&s.home, "kilo"), "tok", &s.marker).unwrap();
+        assert_eq!(r["path"], json!(path.display().to_string()));
+        assert_eq!(read_json(&path)["model"], json!("peregrine/slipstream"));
+        let oc = editor_config_path(&s.home, "opencode");
+        put(&oc, "\u{feff}{\"mcp\": {\"x\": 1}}\n");
+        patch_editor_file(&oc, &cfg(&s.home, "opencode"), "tok", &s.marker).unwrap();
+        let text = std::fs::read_to_string(&oc).unwrap();
+        assert!(!text.starts_with('\u{feff}'), "written back without BOM");
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["mcp"], json!({"x": 1}));
+        assert_eq!(v["provider"]["peregrine"]["options"]["apiKey"], json!("tok"));
+        put(&oc, "  \n");
+        patch_editor_file(&oc, &cfg(&s.home, "opencode"), "tok", &s.marker).unwrap();
+        assert_eq!(read_json(&oc)["model"], json!("peregrine/slipstream"));
+    }
+
+    /// D2: every rewrite first copies the previous file to <path>.slipstream-bak (0600, replaced
+    /// each time) and reports it.
+    #[test]
+    fn d2_rewrite_keeps_a_private_backup_of_the_previous_file() {
+        let s = sandbox();
+        let path = editor_config_path(&s.home, "opencode");
+        let original = "{\"mcp\": {\"keep\": true}}";
+        put(&path, original);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let r = patch_editor_file(&path, &cfg(&s.home, "opencode"), "tok", &s.marker).unwrap();
+        let bak = std::path::PathBuf::from(format!("{}.slipstream-bak", path.display()));
+        assert_eq!(r["backup"], json!(bak.display().to_string()));
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), original);
+        assert_eq!(mode_of(&bak), 0o600);
+        // the next rewrite replaces the backup with the then-current file
+        let first = std::fs::read_to_string(&path).unwrap();
+        let mut c = cfg(&s.home, "opencode");
+        c.ctx = 16384;
+        patch_editor_file(&path, &c, "tok", &s.marker).unwrap();
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), first);
+        assert_eq!(mode_of(&bak), 0o600);
+        // the key regeneration backs up too
+        let (done, skipped) = update_editor_keys(&s.home, "newkey");
+        assert_eq!((done.len(), skipped.len()), (1, 0));
+        assert!(std::fs::read_to_string(&bak).unwrap().contains("\"tok\""));
+    }
+
+    /// D3: preserve_order keeps the user's key order; Slipstream's new keys are appended.
+    #[test]
+    fn d3_key_order_is_preserved_and_new_keys_are_appended() {
+        let s = sandbox();
+        let path = editor_config_path(&s.home, "opencode");
+        put(&path, r#"{"zeta": 1, "mcp": {"b": 1, "a": 2}, "alpha": true, "experimental": {"z": 1, "codebase_search": true, "a": 1}, "provider": {"zz": {}, "aa": {}}}"#);
+        patch_editor_file(&path, &cfg(&s.home, "opencode"), "tok", &s.marker).unwrap();
+        let v = read_json(&path);
+        let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys, ["zeta", "mcp", "alpha", "experimental", "provider", "$schema", "model", "small_model"]);
+        let mcp: Vec<_> = v["mcp"].as_object().unwrap().keys().cloned().collect();
+        assert_eq!(mcp, ["b", "a"]);
+        let exp: Vec<_> = v["experimental"].as_object().unwrap().keys().cloned().collect();
+        assert_eq!(exp, ["z", "a"], "removal keeps the order");
+        let prov: Vec<_> = v["provider"].as_object().unwrap().keys().cloned().collect();
+        assert_eq!(prov, ["zz", "aa", "peregrine"]);
+        // the text too, not just the parsed map
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.find("\"zeta\"").unwrap() < text.find("\"alpha\"").unwrap());
+    }
+
+    /// D4: a symlinked config stays a symlink; the target is rewritten (0600) in its own folder;
+    /// the backup sits next to the link; the result flags the symlink (API-key warning).
+    #[test]
+    fn d4_symlinked_config_keeps_the_link() {
+        let s = sandbox();
+        let repo = s._tmp.path().join("dotfiles/kilo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let real = repo.join("kilo.jsonc");
+        std::fs::write(&real, r#"{"mcp": {"x": 1}}"#).unwrap();
+        let link = editor_config_path(&s.home, "kilo");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let r = patch_editor_file(&link, &cfg(&s.home, "kilo"), "tok", &s.marker).unwrap();
+        assert_eq!(r["symlink"], json!(true));
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "link kept");
+        assert_eq!(std::fs::read_link(&link).unwrap(), real);
+        let v = read_json(&real);
+        assert_eq!(v["mcp"], json!({"x": 1}));
+        assert_eq!(v["provider"]["peregrine"]["options"]["apiKey"], json!("tok"));
+        assert_eq!(mode_of(&real), 0o600);
+        let bak = format!("{}.slipstream-bak", link.display());
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), r#"{"mcp": {"x": 1}}"#);
+        let repo_files: Vec<_> = std::fs::read_dir(&repo).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(repo_files.len(), 1, "no backup or temp file in the dotfiles repo: {repo_files:?}");
+        // a regular file reports symlink=false
+        let oc = editor_config_path(&s.home, "opencode");
+        assert_eq!(patch_editor_file(&oc, &cfg(&s.home, "opencode"), "tok", &s.marker).unwrap()["symlink"], json!(false));
+    }
+
+    /// D5: limits_only (re-patch offers, indexing setup) changes only limit, base URL and key —
+    /// never the user's model / small_model / timeouts / names.
+    #[test]
+    fn d5_limits_only_never_touches_the_chosen_model() {
+        let s = sandbox();
+        let path = editor_config_path(&s.home, "kilo");
+        patch_editor_file(&path, &cfg(&s.home, "kilo"), "tok", &s.marker).unwrap();
+        // the user switches to another model afterwards and edits a timeout
+        let mut v = read_json(&path);
+        v["model"] = json!("anthropic/claude");
+        v["small_model"] = json!("anthropic/haiku");
+        v["provider"]["peregrine"]["options"]["timeout"] = json!(5);
+        v["provider"]["peregrine"]["models"]["slipstream"]["tool_call"] = json!(false);
+        put(&path, &serde_json::to_string(&v).unwrap());
+        let mut c = cfg(&s.home, "kilo");
+        c.mode = "limits_only".into();
+        c.ctx = 65536;
+        c.max_out = 0;
+        c.base_url = "http://127.0.0.1:9999/v1".into();
+        patch_editor_file(&path, &c, "tok2", &s.marker).unwrap();
+        let w = read_json(&path);
+        assert_eq!(w["model"], json!("anthropic/claude"));
+        assert_eq!(w["small_model"], json!("anthropic/haiku"));
+        let p = &w["provider"]["peregrine"];
+        assert_eq!(p["options"], json!({"baseURL": "http://127.0.0.1:9999/v1", "apiKey": "tok2", "timeout": 5, "headerTimeout": 600000, "chunkTimeout": 600000}));
+        assert_eq!(p["models"]["slipstream"]["limit"], json!({"context": 65536, "output": 8192}));
+        assert_eq!(p["models"]["slipstream"]["tool_call"], json!(false));
+        // limits_only on a file without our entry: a usable provider, but still no model change
+        let oc = editor_config_path(&s.home, "opencode");
+        put(&oc, r#"{"model": "openai/gpt"}"#);
+        let mut c = cfg(&s.home, "opencode");
+        c.mode = "limits_only".into();
+        patch_editor_file(&oc, &c, "tok", &s.marker).unwrap();
+        let o = read_json(&oc);
+        assert_eq!(o["model"], json!("openai/gpt"));
+        assert!(o.get("small_model").is_none() && o.get("$schema").is_none(), "{o}");
+        assert_eq!(o["provider"]["peregrine"]["npm"], json!(EDITOR_NPM));
+        assert_eq!(o["provider"]["peregrine"]["models"]["slipstream"]["limit"]["context"], json!(40960));
+    }
+
+    /// D6: small_model is updated only when Slipstream wrote it (marker) or it mirrors the old
+    /// peregrine model; a deliberate value — incl. another peregrine/* model — is kept.
+    #[test]
+    fn d6_small_model_only_follows_what_slipstream_wrote() {
+        let s = sandbox();
+        let path = editor_config_path(&s.home, "kilo");
+        patch_editor_file(&path, &cfg(&s.home, "kilo"), "tok", &s.marker).unwrap();
+        let markers = read_editor_markers(&s.marker);
+        assert_eq!(markers[&path.display().to_string()].small_model.as_deref(), Some("peregrine/slipstream"));
+        // our own value follows a model change
+        let mut c = cfg(&s.home, "kilo");
+        c.model = "qwen".into();
+        patch_editor_file(&path, &c, "tok", &s.marker).unwrap();
+        assert_eq!(read_json(&path)["small_model"], json!("peregrine/qwen"));
+        // the user deliberately picks another local model as small model → kept from now on
+        let mut v = read_json(&path);
+        v["small_model"] = json!("peregrine/tiny");
+        put(&path, &serde_json::to_string(&v).unwrap());
+        patch_editor_file(&path, &cfg(&s.home, "kilo"), "tok", &s.marker).unwrap();
+        let v = read_json(&path);
+        assert_eq!(v["model"], json!("peregrine/slipstream"));
+        assert_eq!(v["small_model"], json!("peregrine/tiny"));
+        assert_eq!(read_editor_markers(&s.marker)[&path.display().to_string()].small_model, None);
+        // without a marker: a different peregrine small model than the old model is the user's
+        let mut w = json!({"model": "peregrine/a", "small_model": "peregrine/b"});
+        merge_editor_config(&mut w, &cfg("/h", "kilo"), "tok", &EditorMarker::default());
+        assert_eq!(w["small_model"], json!("peregrine/b"));
+        // null counts as unset
+        let mut n = json!({"small_model": null});
+        merge_editor_config(&mut n, &cfg("/h", "kilo"), "tok", &EditorMarker::default());
+        assert_eq!(n["small_model"], json!("peregrine/slipstream"));
+    }
+
+    /// D7: a file that uses `providers` gets the new shape (package, settings, capabilities);
+    /// a legacy file keeps `provider`; never both; the key update finds either shape.
+    #[test]
+    fn d7_providers_shape_is_used_when_the_file_uses_it() {
+        let s = sandbox();
+        let path = editor_config_path(&s.home, "opencode");
+        put(&path, r#"{"providers": {"anthropic": {"package": "@ai-sdk/anthropic"}}}"#);
+        let mut c = cfg(&s.home, "opencode");
+        c.max_out = 0;
+        patch_editor_file(&path, &c, "tok", &s.marker).unwrap();
+        let v = read_json(&path);
+        assert!(v.get("provider").is_none(), "never both: {v}");
+        let p = &v["providers"]["peregrine"];
+        assert_eq!(p["package"], json!(EDITOR_NPM));
+        assert!(p.get("npm").is_none() && p.get("options").is_none(), "{p}");
+        assert_eq!(p["settings"]["baseURL"], json!("http://127.0.0.1:8080/v1"));
+        assert_eq!(p["settings"]["apiKey"], json!("tok"));
+        assert_eq!(p["settings"]["headerTimeout"], json!(600000));
+        let m = &p["models"]["slipstream"];
+        assert_eq!(m["capabilities"], json!({"tools": true}));
+        assert!(m.get("tool_call").is_none(), "additionalProperties false in the new model shape");
+        assert_eq!(m["limit"], json!({"context": 40960, "output": 8192}));
+        assert_eq!(v["providers"]["anthropic"], json!({"package": "@ai-sdk/anthropic"}));
+        // only keys the schema's Config.ProviderEncoded / Config.ModelEncoded allow
+        for k in p.as_object().unwrap().keys() {
+            assert!(["name", "package", "settings", "models"].contains(&k.as_str()), "{k}");
+        }
+        for k in m.as_object().unwrap().keys() {
+            assert!(["name", "capabilities", "limit"].contains(&k.as_str()), "{k}");
+        }
+        let (done, _) = update_editor_keys(&s.home, "k2");
+        assert_eq!(done.len(), 1);
+        assert_eq!(read_json(&path)["providers"]["peregrine"]["settings"]["apiKey"], json!("k2"));
+        // legacy peregrine entry + a `providers` map without it: stays in `provider`
+        let mut w = json!({"provider": {"peregrine": {"options": {}}}, "providers": {"x": {}}});
+        merge_editor_config(&mut w, &cfg("/h", "kilo"), "tok", &EditorMarker::default());
+        assert!(w["providers"].get("peregrine").is_none(), "{w}");
+        assert_eq!(w["provider"]["peregrine"]["options"]["apiKey"], json!("tok"));
+        // a legacy file stays legacy
+        let mut l = json!({"provider": {"x": {}}});
+        merge_editor_config(&mut l, &cfg("/h", "kilo"), "tok", &EditorMarker::default());
+        assert!(l.get("providers").is_none());
+        assert_eq!(l["provider"]["peregrine"]["npm"], json!(EDITOR_NPM));
+    }
+
+    /// D8: a user's own package in an existing peregrine entry is kept; empty or ours is set.
+    #[test]
+    fn d8_custom_npm_package_is_kept() {
+        let mut v = json!({"provider": {"peregrine": {"npm": "@my/fork-openai-compatible"}}});
+        merge_editor_config(&mut v, &cfg("/h", "kilo"), "tok", &EditorMarker::default());
+        assert_eq!(v["provider"]["peregrine"]["npm"], json!("@my/fork-openai-compatible"));
+        let mut e = json!({"provider": {"peregrine": {"npm": ""}}});
+        merge_editor_config(&mut e, &cfg("/h", "kilo"), "tok", &EditorMarker::default());
+        assert_eq!(e["provider"]["peregrine"]["npm"], json!(EDITOR_NPM));
+        let mut n = json!({"providers": {"peregrine": {"package": "@my/pkg"}}});
+        merge_editor_config(&mut n, &cfg("/h", "kilo"), "tok", &EditorMarker::default());
+        assert_eq!(n["providers"]["peregrine"]["package"], json!("@my/pkg"));
+    }
+
+    /// D9: temp names are unique per call, and parallel patches of one file never clash.
+    #[test]
+    fn d9_concurrent_patches_use_unique_temp_files() {
+        let base = std::path::Path::new("/x/kilo.jsonc");
+        let names: std::collections::HashSet<_> = (0..1000).map(|_| editor_tmp_path(base)).collect();
+        assert_eq!(names.len(), 1000);
+        assert!(names.iter().all(|n| n.display().to_string().contains(&format!(".slipstream-tmp-{}-", std::process::id()))));
+        let s = sandbox();
+        let path = editor_config_path(&s.home, "opencode");
+        put(&path, "{}");
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let (path, home, marker) = (path.clone(), s.home.clone(), s.marker.clone());
+                std::thread::spawn(move || {
+                    let mut c = cfg(&home, "opencode");
+                    c.ctx = 16384 + i * 1024;
+                    patch_editor_file(&path, &c, "tok", &marker)
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap().unwrap();
+        }
+        assert_eq!(read_json(&path)["provider"]["peregrine"]["options"]["apiKey"], json!("tok"));
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names.len(), 2, "config + backup, no stray temp files: {names:?}");
+    }
+
+    /// D10: "Regenerate key" reports configs it could not update (still the old key).
+    #[test]
+    fn d10_regenerate_reports_skipped_files() {
+        let s = sandbox();
+        let k = editor_config_path(&s.home, "kilo");
+        let jsonc = "{\n  // mine\n  \"provider\": {\"peregrine\": {\"options\": {\"apiKey\": \"old\"}}}\n}\n";
+        put(&k, jsonc);
+        let o = editor_config_path(&s.home, "opencode");
+        put(&o, r#"{"provider": {"peregrine": {"options": {"apiKey": "old"}}}}"#);
+        let (done, skipped) = update_editor_keys(&s.home, "new");
+        assert_eq!(done, [o.display().to_string()]);
+        assert_eq!(skipped, [k.display().to_string()]);
+        assert_eq!(std::fs::read_to_string(&k).unwrap(), jsonc, "unparseable file untouched");
+        // a config without our provider is neither updated nor reported
+        put(&o, r#"{"mcp": {}}"#);
+        std::fs::remove_file(&k).unwrap();
+        assert_eq!(update_editor_keys(&s.home, "new"), (vec![], vec![]));
+    }
+
+    /// The copy-config snippet for a refused file is plain JSON with the connection and the model.
+    #[test]
+    fn snippet_is_the_full_provider_block() {
+        let mut c = cfg("/h", "kilo");
+        c.mode = "limits_only".into();
+        let v: Value = serde_json::from_str(&editor_snippet(c, "tok").unwrap()).unwrap();
+        assert_eq!(v["provider"]["peregrine"]["options"]["apiKey"], json!("tok"));
+        assert_eq!(v["model"], json!("peregrine/slipstream"));
+        assert_eq!(v["provider"]["peregrine"]["options"]["baseURL"], json!("http://127.0.0.1:8080/v1"));
+        assert!(v.get("$schema").is_none());
     }
 }
 
@@ -2394,8 +3032,12 @@ mod editor_patch_qualification {
                 ctx: 40960,
                 max_out: 8192,
                 target: target.into(),
+                mode: String::new(),
             })
-            .unwrap();
+            .unwrap()["path"]
+                .as_str()
+                .unwrap()
+                .to_string();
             let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
             let key = v["provider"]["peregrine"]["options"]["apiKey"].as_str().unwrap().to_string();
             assert_eq!(key, crate::remote::api_key().unwrap(), "{target}: the patch must write this install's local token");
@@ -2460,7 +3102,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             start_server, stop_server, is_running, server_state, read_log, system_stats,
             model_status, path_is_dir, list_ext_model_bases, remote_size, start_download, cancel_download,
-            start_convert, cancel_convert, discard_convert, convert_progress, tail_file, patch_kilo_config, defaults,
+            start_convert, cancel_convert, discard_convert, convert_progress, tail_file, patch_kilo_config, editor_config_snippet, defaults,
             start_embedder, stop_embedder, install_qdrant, start_qdrant, stop_qdrant, index_status,
             live_stats, clear_stats, runtime_preflight, inspect_storage, mlx_capability, mlx_runtime_status, install_mlx_runtime,
             read_file_data_url,

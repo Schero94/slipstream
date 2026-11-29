@@ -116,6 +116,10 @@ Models that won't fit in your RAM become runnable. That's the entire pitch.
    next answer: it still starts in about 1.4 s (Groot, M3 Pro). On Macs with 20–32 GB the app
    now keeps 1.5 GB (was 1 GB) for this; with the old 1 GB the next answer read the whole prompt
    again (~88 s, measured with those Macs' settings on the M3 Pro).
+   Your editor file is safe: before each change the app saves the previous version next to it
+   (`kilo.jsonc.slipstream-bak`), a file with comments or other non-plain JSON is never rewritten
+   (the app shows the settings to paste instead), and later updates (a new context size, another
+   Mac, indexing) only adjust the limits and the address, never the model you picked.
 
 Everything runs on-device. While you work, the app shows live SSD throughput, cache hit-rate, tokens/sec, token usage and RAM headroom. Two engine features have switches in the settings panel: Compact, which is on by default and is the fastest setting I've measured, and Predictive Prefetch, which is off by default and experimental. The UI is available in English and German.
 

@@ -1137,8 +1137,11 @@ const JOURNEY_I18N = {
     "badge.notLoaded": "not downloaded",
     "dl.intro": "Download the model file (GGUF), then prepare it once for SSD streaming (writes a .pgrn file). Large models download in parts and are prepared in one pass.",
     "sec.connectAgent": "Connect your editor",
-    "agent.intro": "Slipstream speaks the OpenAI API on your Mac. Kilo Code and OpenCode are set up with one click; for any other editor, copy its config. The first answer after a start can take a while, so give your editor a request timeout of 300 s or more.",
+    "agent.intro": "Slipstream speaks the OpenAI API on your Mac. Kilo Code and OpenCode are set up with one click; for any other editor, copy its config. The first answer after a start can take a while, so give your editor a request timeout of 600 s or more.",
     "agent.patched": "{name}: set up in {path}. Restart {app}.",
+    "agent.backup": "The previous version is saved as {bak}.",
+    "agent.symlinkKey": "This config is a link into another folder (a dotfiles repo?) and now contains your local API key: don't commit it.",
+    "agent.copySnippet": "Copy settings",
     "agent.copiedToast": "{name} config copied",
     "agent.repatchLocal": "The model now runs with {ctx} tokens of context. Update the editor settings",
     "agent.repatchedLocal": "Editor settings updated for {ctx} tokens of context. Restart the editor.",
@@ -1208,8 +1211,11 @@ const JOURNEY_I18N = {
     "badge.notLoaded": "nicht geladen",
     "dl.intro": "Modelldatei (GGUF) laden, dann einmalig für SSD-Streaming vorbereiten (schreibt eine .pgrn-Datei). Große Modelle laden in Teilen und werden in einem Durchgang vorbereitet.",
     "sec.connectAgent": "Editor verbinden",
-    "agent.intro": "Slipstream spricht die OpenAI-API auf deinem Mac. Kilo Code und OpenCode werden mit einem Klick eingerichtet; für jeden anderen Editor die Config kopieren. Die erste Antwort nach einem Start kann dauern – gib deinem Editor ein Request-Timeout von 300 s oder mehr.",
+    "agent.intro": "Slipstream spricht die OpenAI-API auf deinem Mac. Kilo Code und OpenCode werden mit einem Klick eingerichtet; für jeden anderen Editor die Config kopieren. Die erste Antwort nach einem Start kann dauern – gib deinem Editor ein Request-Timeout von 600 s oder mehr.",
     "agent.patched": "{name}: eingerichtet in {path}. {app} neu starten.",
+    "agent.backup": "Die vorherige Version liegt in {bak}.",
+    "agent.symlinkKey": "Diese Config ist ein Link in einen anderen Ordner (ein Dotfiles-Repo?) und enthält jetzt deinen lokalen API-Schlüssel: nicht committen.",
+    "agent.copySnippet": "Einstellungen kopieren",
     "agent.copiedToast": "{name}-Config kopiert",
     "agent.repatchLocal": "Das Modell läuft jetzt mit {ctx} Tokens Kontext. Editor-Einstellungen anpassen",
     "agent.repatchedLocal": "Editor-Einstellungen für {ctx} Tokens Kontext angepasst. Starte den Editor neu.",
@@ -1296,6 +1302,9 @@ const UX05_I18N = {
     "be.folderError": "Could not create the models folder: {detail}",
     "be.dlFailed": "Could not start the download: {detail}",
     "be.convFailed": "Could not start the preparation tool: {detail}",
+    "be.cfgNotJson": "{file} has comments or isn't plain JSON — Slipstream didn't change it. Copy these settings instead:",
+    "be.cfgUnreadable": "{file} could not be read ({detail}) — Slipstream didn't change it. Copy these settings instead:",
+    "be.writeError": "Could not write the editor config: {detail}",
     "be.lowMemory": "Not enough free memory to start: {free} GiB free, about {need} GiB needed.",
     "be.lowMemoryFit": " Close other apps, or lower the expert cache to {fit} GiB or less (Settings → Advanced).",
     "be.lowMemoryClose": " Close other apps and try again.",
@@ -1361,6 +1370,9 @@ const UX05_I18N = {
     "be.folderError": "Der Modellordner ließ sich nicht anlegen: {detail}",
     "be.dlFailed": "Der Download ließ sich nicht starten: {detail}",
     "be.convFailed": "Das Vorbereitungs-Werkzeug ließ sich nicht starten: {detail}",
+    "be.cfgNotJson": "{file} enthält Kommentare oder ist kein reines JSON – Slipstream hat die Datei nicht verändert. Kopiere stattdessen diese Einstellungen:",
+    "be.cfgUnreadable": "{file} ließ sich nicht lesen ({detail}) – Slipstream hat die Datei nicht verändert. Kopiere stattdessen diese Einstellungen:",
+    "be.writeError": "Die Editor-Config ließ sich nicht schreiben: {detail}",
     "be.lowMemory": "Zu wenig freier Speicher zum Starten: {free} GiB frei, etwa {need} GiB nötig.",
     "be.lowMemoryFit": " Andere Apps schließen oder den Experten-Cache auf {fit} GiB oder weniger senken (Einstellungen → Erweitert).",
     "be.lowMemoryClose": " Andere Apps schließen und erneut versuchen.",
@@ -1440,6 +1452,7 @@ const REMOTE_I18N = {
     "macs.regenKey": "Regenerate key",
     "macs.regenKeyHint": "Makes a new local API key. Editors set up here get it automatically; others need the new key.",
     "macs.regenDone": "New key written to {n} editor config(s). Restart your editor.",
+    "macs.regenSkipped": "Not updated (not plain JSON, still the old key): {files}. Put the new key in by hand.",
     "macs.removedYou": "{name} removed this Mac. Pair again to use it.",
     "macs.pairingsReset": "Your pairings were reset because the list of paired Macs failed its integrity check. Pair your Macs again.",
     "macs.advancedMesh": "Advanced: community mesh (experimental)",
@@ -1568,6 +1581,7 @@ const REMOTE_I18N = {
     "macs.regenKey": "Schlüssel neu erzeugen",
     "macs.regenKeyHint": "Erzeugt einen neuen lokalen API-Schlüssel. Hier eingerichtete Editoren bekommen ihn automatisch; andere brauchen den neuen Schlüssel.",
     "macs.regenDone": "Neuer Schlüssel in {n} Editor-Config(s) geschrieben. Starte deinen Editor neu.",
+    "macs.regenSkipped": "Nicht aktualisiert (kein reines JSON, noch der alte Schlüssel): {files}. Trag den neuen Schlüssel von Hand ein.",
     "macs.removedYou": "{name} hat diesen Mac entfernt. Kopple ihn neu, um ihn zu nutzen.",
     "macs.pairingsReset": "Deine Kopplungen wurden zurückgesetzt, weil die Liste der gekoppelten Macs ihre Integritätsprüfung nicht bestanden hat. Kopple deine Macs neu.",
     "macs.advancedMesh": "Erweitert: Community-Mesh (experimentell)",
@@ -2968,6 +2982,7 @@ const BE_KEYS = {
   convert_running: "be.convRunning", convert_busy: "be.convBusy", no_resume: "be.noResume",
   start_failed: "be.startFailed", log_error: "be.logError", folder_error: "be.folderError",
   download_failed: "be.dlFailed", convert_failed: "be.convFailed",
+  config_not_json: "be.cfgNotJson", config_unreadable: "be.cfgUnreadable", write_error: "be.writeError",
 };
 function parseBackendErr(e) {
   const s = String((e && e.message) || e || "");
@@ -3739,10 +3754,43 @@ function editorCtx() {
   return +$("ctx").value || 40960;
 }
 /** Config for patch_kilo_config. max_out 0 = main.rs derives the output limit from ctx
- *  (editor_output_limit); timeouts + small_model are merged in main.rs (merge_editor_config). */
-function editorPatchCfg(target, ctx) {
+ *  (editor_output_limit); timeouts + small_model are merged in main.rs (merge_editor_config).
+ *  mode "full" = the first "Patch in" (model, small_model, provider, limits); "limits_only" =
+ *  the re-patch offers and the indexing setup (limit, base URL, key; never the user's model). */
+function editorPatchCfg(target, ctx, mode) {
   return { home: state.def ? state.def.home : "", base_url: BASE_URL, model: agentModelId(),
-           api_key: apiKeyForEditors(), ctx, max_out: 0, target };
+           api_key: apiKeyForEditors(), ctx, max_out: 0, target, mode: mode || "full" };
+}
+/** Toast/note tail after a patch (patch_kilo_config → {path, backup, symlink}): where the
+ *  previous file was saved, and the API-key warning for a symlinked (dotfiles) config. */
+function editorPatchExtras(r) {
+  let s = "";
+  if (r && r.backup) s += " " + fillVars(t("agent.backup"), { bak: r.backup });
+  if (r && r.symlink) s += " " + t("agent.symlinkKey");
+  return s;
+}
+/** A patch Slipstream refused (main.rs read_editor_config: comments / not plain JSON /
+ *  unreadable — the file is untouched): say so and show the settings to copy instead. */
+async function editorPatchFailed(e, target, ctx) {
+  const msg = backendMsg(e);
+  toast(msg, true);
+  const { code } = parseBackendErr(e);
+  const note = $("agentNote");
+  if (!note || (code !== "config_not_json" && code !== "config_unreadable")) return;
+  let snippet = "";
+  try { snippet = await invoke("editor_config_snippet", { cfg: editorPatchCfg(target, ctx, "full") }); } catch {}
+  note.textContent = "";
+  const p = document.createElement("div"); p.textContent = msg;
+  note.append(p);
+  if (!snippet) return;
+  const pre = document.createElement("pre"); const code2 = document.createElement("code");
+  code2.textContent = snippet; pre.append(code2);
+  const btn = document.createElement("button");
+  btn.type = "button"; btn.className = "btn btn-ghost"; btn.textContent = t("agent.copySnippet");
+  btn.onclick = async () => {
+    try { await navigator.clipboard.writeText(snippet); toast(t("toast.copied")); } catch { toast(t("toast.copyFail"), true); }
+  };
+  note.append(pre, btn);
 }
 /** The local engine runs with another context than the editor config was written for → the
  *  ctx to re-patch for, else null (another Mac is handled by editorRepatchCtx). */
@@ -3762,11 +3810,12 @@ async function agentRepatchLocal() {
   const saved = savedEditorPatch();
   const ctx = editorLocalRepatchCtx(state.running, state.runningCfg, state.remote, saved);
   if (ctx === null) return;
+  let target = saved.targets[0], extras = "";
   try {
-    for (const target of saved.targets) await invoke("patch_kilo_config", { cfg: editorPatchCfg(target, ctx) });
+    for (target of saved.targets) extras += editorPatchExtras(await invoke("patch_kilo_config", { cfg: editorPatchCfg(target, ctx, "limits_only") }));
     localStorage.setItem("slipstream.editorPatch", JSON.stringify({ targets: saved.targets, ctx }));
-    toast(fillVars(t("agent.repatchedLocal"), { ctx }));
-  } catch (e) { toast(String(e), true); }
+    toast(fillVars(t("agent.repatchedLocal"), { ctx }) + extras);
+  } catch (e) { await editorPatchFailed(e, target, ctx); }
   renderAgentRepatch();
 }
 /** OpenAI-compatible paste block (Cline / Roo / Cursor). */
@@ -3817,22 +3866,23 @@ function renderAgents() {
 }
 async function doAgent(a) {
   if (a.action === "patch") {
+    const ctx = editorCtx();
     try {
-      const ctx = editorCtx();
-      const path = await invoke("patch_kilo_config", { cfg: editorPatchCfg(a.target, ctx) });
+      const r = await invoke("patch_kilo_config", { cfg: editorPatchCfg(a.target, ctx, "full") });
+      const path = typeof r === "string" ? r : r.path, extras = editorPatchExtras(r);
       const note = fillVars(t("agent.patched"), { name: a.name, path: "\u0000", app: a.restart });
       $("agentNote").textContent = "";
       const [before, after] = note.split("\u0000");
       const code = document.createElement("code"); code.textContent = path;
-      $("agentNote").append(before, code, after);
-      toast(fillVars(t("agent.patched"), { name: a.name, path, app: a.restart }));
+      $("agentNote").append(before, code, after + extras);
+      toast(fillVars(t("agent.patched"), { name: a.name, path, app: a.restart }) + extras);
       localStorage.setItem("slipstream.editorConnected", "1"); markJourney();
       // M5: remember what the editor config was written for (re-patch offer for another Mac)
       const prev = savedEditorPatch() || { targets: [] };
       const targets = Array.from(new Set([...(prev.targets || []), a.target]));
       localStorage.setItem("slipstream.editorPatch", JSON.stringify({ targets, ctx }));
       renderAgentRepatch();
-    } catch (e) { toast(String(e), true); }
+    } catch (e) { await editorPatchFailed(e, a.target, ctx); }
   } else {
     try {
       await navigator.clipboard.writeText(a.snippet());
@@ -3919,9 +3969,13 @@ async function setupIndexing() {
     }
     idxStep(t("idx.step4"));
     await waitUntil(async () => { const s = await idxStatus(); return s.emb_state === "ready" && s.qdrant_running; }, 60);
-    await invoke("patch_kilo_config", { cfg: editorPatchCfg("kilo", editorCtx()) });
+    // limits only: indexing must not switch the model the user picked in Kilo (review D5)
+    const ctx = editorCtx();
+    let patched = true;
+    try { await invoke("patch_kilo_config", { cfg: editorPatchCfg("kilo", ctx, "limits_only") }); }
+    catch (e) { patched = false; await editorPatchFailed(e, "kilo", ctx); }
     idxStep(t("idx.doneStep"));
-    toast(t("idx.doneToast"));
+    if (patched) toast(t("idx.doneToast"));
   } catch (e) { idxStep(""); toast(String(e), true); }
   idxBusy = false;
   refreshIndex();
@@ -6282,13 +6336,14 @@ async function macsRepatch() {
   const r = state.remote, saved = savedEditorPatch();
   const ctx = editorRepatchCtx(r, saved);
   if (ctx === null) return;
+  let target = saved.targets[0], extras = "";
   try {
-    for (const target of saved.targets) {
-      await invoke("patch_kilo_config", { cfg: editorPatchCfg(target, ctx) });
+    for (target of saved.targets) {
+      extras += editorPatchExtras(await invoke("patch_kilo_config", { cfg: editorPatchCfg(target, ctx, "limits_only") }));
     }
     localStorage.setItem("slipstream.editorPatch", JSON.stringify({ targets: saved.targets, ctx }));
-    toast(fillVars(t("macs.repatched"), { name: remoteName(r), ctx }));
-  } catch (e) { toast(String(e), true); }
+    toast(fillVars(t("macs.repatched"), { name: remoteName(r), ctx }) + extras);
+  } catch (e) { await editorPatchFailed(e, target, ctx); }
   renderMacs();
 }
 
@@ -6369,7 +6424,9 @@ function initMacs() {
     try {
       const r = await invoke("regenerate_api_key", { home: state.def ? state.def.home : "" });
       state.apiKey = r.key;
-      toast(fillVars(t("macs.regenDone"), { n: (r.patched || []).length }));
+      const skipped = r.skipped || [];
+      toast(fillVars(t("macs.regenDone"), { n: (r.patched || []).length }) +
+        (skipped.length ? " " + fillVars(t("macs.regenSkipped"), { files: skipped.join(", ") }) : ""), skipped.length > 0);
     } catch (err) { toast(remoteErr(err), true); }
   };
   // Experimental feedback link: opens the GitHub issues page in the browser (fixed URL in main.rs).

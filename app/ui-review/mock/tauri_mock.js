@@ -144,7 +144,7 @@
     remote_stop_model: () => { R.modelRunning = false; return { model_running: false }; },
     remote_set_model_control: ({ allowed }) => { R.mayStart = !!allowed; return remoteStatus(); },
     remote_set_battery_start: ({ allowed }) => { R.batteryStart = !!allowed; return remoteStatus(); },
-    regenerate_api_key: () => ({ key: "mock1local1token1111111111111111", patched: ["~/.config/kilo/kilo.jsonc"] }),
+    regenerate_api_key: () => ({ key: "mock1local1token1111111111111111", patched: ["~/.config/kilo/kilo.jsonc"], skipped: [] }),
     remote_dismiss_removed: () => { R.removedBy = null; return remoteStatus(); },
     read_log: () => M.log, tail_file: () => "",
     live_stats: live, clear_stats: () => null,
@@ -186,7 +186,12 @@
     p2p_status: () => ({ state: "stopped", mode: "local", donate_capacity: false }),
     p2p_recent_peers: () => [], path_is_dir: () => true, list_ext_model_bases: () => [],
     mlx_runtime_status: () => "{}",
-    patch_kilo_config: ({ cfg }) => { M.lastPatch = cfg; return `/Users/demo/.config/${cfg.target || "kilo"}/config.json`; },
+    patch_kilo_config: ({ cfg }) => {
+      M.lastPatch = cfg;
+      const path = cfg.target === "opencode" ? "/Users/demo/.config/opencode/opencode.json" : "/Users/demo/.config/kilo/kilo.jsonc";
+      return { path, backup: `${path}.slipstream-bak`, symlink: false };
+    },
+    editor_config_snippet: ({ cfg }) => JSON.stringify({ model: `peregrine/${cfg.model}`, provider: { peregrine: { npm: "@ai-sdk/openai-compatible", options: { baseURL: cfg.base_url, apiKey: cfg.api_key } } } }, null, 2),
   };
   // Editor request simulation: layer-major prompt read (~290 tok/s, progress every tick on
   // /slots, every 3rd tick in the log), then the final checkpoint chunk (no /slots answer, one

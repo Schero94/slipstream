@@ -5438,3 +5438,29 @@ Binary built 23:11:45, newer than every source.
   The first 1024/32k row comes from its server log (20261129-015840-e7-groot-cr1024-c32k.log: prompt_done 28,355 tokens
   86,143 ms; title 3,089 ms; T2 28,430 tokens n_cached 0, 87,735 ms) — the script crashed on T2's 500 before the
   log fallback existed; an earlier attempt with 95,000 chars overflowed the 32k context (400) and is not counted.
+
+## Editor config review fixes (review of 3c6e5cf) — KEEP — 2026-11-29
+
+No performance change; correctness/safety of the one-click Kilo Code / OpenCode setup (`app/src-tauri/src/main.rs`
+read_editor_config / merge_editor_config / write_private_config / patch_editor_file / update_editor_keys, call sites in
+`app/dist/app.js`). Every test uses temp dirs (home + marker path injected); the real `~/.config/kilo` and
+`~/.config/opencode` were not touched (kilo.jsonc mtime unchanged, Jul 25). Schemas re-fetched 2026-11-29:
+https://opencode.ai/config.json, https://app.kilo.ai/config.json.
+
+| # | Finding | Fix | Test (main.rs `editor_patch_tests` unless noted) |
+|---|---------|-----|------|
+| D1 CRITICAL | any read/parse failure fell back to `{}` and overwrote the user's file (kilo.jsonc with `//` comments lost) | only `NotFound` (and an empty file) = start fresh; any other read error, a dangling symlink, JSONC comments, trailing commas, invalid JSON, non-object, non-UTF-8 → no write, `[config_not_json file=…]` / `[config_unreadable …]` → EN/DE "kilo.jsonc has comments or isn't plain JSON — Slipstream didn't change it. Copy these settings instead:" + the copy snippet (`editor_config_snippet`) in the Connect note | `d1_unparseable_or_unreadable_config_is_left_untouched` (6 bad inputs byte-identical, 0000 file, dangling link, no backup/temp/marker), `d1_missing_file_is_created_and_bom_is_stripped`; contract `test_editor_profile_contract.mjs` |
+| D1 BOM | a UTF-8 BOM made the file "invalid" | **decision:** strip the BOM, parse; if that succeeds the merged file is written back without BOM (both editors read BOM-less JSON; the parse proved nothing is lost; the original stays in the backup) | `d1_missing_file_is_created_and_bom_is_stripped` |
+| D2 HIGH | no backup before a rewrite | previous file → `<path>.slipstream-bak` (new 0600 temp + rename, replaces the last backup) right before the rename; path in the success toast (EN/DE `agent.backup`); also on key regeneration | `d2_rewrite_keeps_a_private_backup_of_the_previous_file`, `editor_configs_are_private_and_grant_no_shell` |
+| D3 MEDIUM | serde_json sorted the user's keys | `serde_json` feature `preserve_order` for the app crate; removals use `shift_remove`; new keys appended. Checked: no signature/hash in the app's dependency graph serializes a `Value`/`Map` (p2p-net SigningPayload, pake, envelope are structs); workspace crates build without the feature (app is excluded from the workspace); all 138 app tests green | `d3_key_order_is_preserved_and_new_keys_are_appended` |
+| D4 MED-HIGH | a symlinked config (dotfiles) was replaced by a regular file | symlink → canonicalize, temp file in the target's folder, rename onto the target, link kept; backup next to the link (not in the repo); toast warns the file now holds the local API key (`agent.symlinkKey`) | `d4_symlinked_config_keeps_the_link` |
+| D5 MEDIUM | every re-patch reset the user's model | `mode`: "Patch in" = `full`; local/remote context re-patch and indexing setup = `limits_only` (models.<id>.limit, baseURL, apiKey; package/name/timeouts only if there is no peregrine entry yet; never model/small_model/$schema) | `d5_limits_only_never_touches_the_chosen_model`; contract checks the mode per call site |
+| D6 LOW-MED | small_model overwritten whenever it was any peregrine/* | set only if unset/null, equal to what Slipstream wrote last time (marker `<home>/Library/Application Support/Slipstream/editor_patch.json`, per config path) or equal to the previous peregrine `model`; a deliberate value incl. another peregrine model stays. OpenCode's schema marks `small_model` deprecated (still read); Kilo's lists it | `d6_small_model_only_follows_what_slipstream_wrote` |
+| D7 LOW-MED | schemas deprecate `provider` for `providers` | **decision:** where `peregrine` already is wins; else a file with a `providers` map gets the new shape (`package`, `settings.{baseURL,apiKey,timeout,headerTimeout,chunkTimeout}`, `models.<id>.{name,capabilities.tools,limit}` — only keys `Config.ProviderEncoded`/`Config.ModelEncoded` allow; `baseURL`/`apiKey` go in `settings`, which allows extra keys — inferred from the schema, no doc example yet); else `provider` (older editors). Never both. Copy snippet stays `provider` | `d7_providers_shape_is_used_when_the_file_uses_it` |
+| D8 LOW | a custom `npm` was overwritten | kept unless empty or our default (`package` too) | `d8_custom_npm_package_is_kept` |
+| D9 LOW | temp name = pid only | pid + process counter + clock nanos, `create_new` | `d9_concurrent_patches_use_unique_temp_files` (1000 names unique, 8 threads on one file, no stray temp) |
+| D10 LOW | regenerate key silently skipped unparseable files (old key left) | `update_editor_keys` → (patched, skipped); `regenerate_api_key` returns `skipped`; toast lists them (`macs.regenSkipped`, error style) | `d10_regenerate_reports_skipped_files` |
+| D11 cosmetic | JOURNEY agent.intro said 300 s | 600 s (EN+DE) | contract (no "300 s" in any agent.intro) |
+
+Suites: app `cargo test` 138 passed / 1 ignored (12 new); `node app/scripts/test_*.mjs` 10/10 ok;
+`cargo test --workspace` 340 passed, 0 failed.
