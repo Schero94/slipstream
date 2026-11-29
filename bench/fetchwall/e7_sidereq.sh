@@ -70,7 +70,13 @@ def chat(msgs, n=48, with_tools=True):
     t = j["timings"]; m = j["choices"][0]["message"]
     out = (m.get("content") or "") + json.dumps([c["function"] for c in (m.get("tool_calls") or [])])
     reply = {"role": "assistant", "content": m.get("content") or ""}
-    if m.get("tool_calls"): reply["tool_calls"] = m["tool_calls"]
+    # send back only complete tool calls (a call cut off by max_tokens has non-JSON arguments and the
+    # server rejects the next request carrying it — this caused the old T3 ERR500)
+    def complete(c):
+        try: json.loads(c["function"]["arguments"]); return True
+        except Exception: return False
+    calls = [c for c in (m.get("tool_calls") or []) if complete(c)]
+    if calls: reply["tool_calls"] = calls
     return t["prompt_n"], t.get("cache_n", 0), t["prompt_ms"] / 1000, hashlib.sha256(out.encode()).hexdigest()[:12], reply
 task1 = "Where is the PGRN cache hit-rate computed for the UI? Read the relevant files."
 conv = [{"role": "system", "content": system}, {"role": "user", "content": task1},
