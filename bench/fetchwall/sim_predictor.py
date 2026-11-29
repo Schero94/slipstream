@@ -158,6 +158,46 @@ class LookaheadT(PredDecay):
         return 1 if pt is not None and t - pt < max(self.T, 1) else 0
 
 
+class CloxLptok(se.Clox):
+    """CLOCK-LRU-K + lp + lptok (engine PGRN_EVICT unset/lp + PGRN_LPTOK=1): the sweep skips the
+    latest kick's experts like pinned slots while an unprotected unpinned slot exists."""
+
+    def __init__(self, cap, k=4):
+        super().__init__(cap, k)
+        self.la = LookaheadT(cap, 0, 8)
+
+    def observe(self, tag, e, t):
+        self.la.observe(tag, e, t)
+
+    def access(self, e, t):
+        self.la.prev_tag = "D"
+        return super().access(e, t)
+
+    def insert(self, e, t, prefetch=False):
+        if self.count < self.cap:
+            return super().insert(e, t, prefetch)
+        prot = [self.la.predicted(self.keys[i], t) for i in range(self.cap)]
+        pinned = sum(1 for i in range(self.cap) if self.pin[i])
+        avoid = sum(1 for i in range(self.cap) if not self.pin[i] and prot[i])
+        if pinned == self.cap:
+            return False
+        use = avoid > 0 and pinned + avoid < self.cap
+        while True:
+            h = self.hand
+            if self.pin[h] or (use and prot[h]):
+                self.hand = (h + 1) % self.cap
+                continue
+            if self.ctr[h] > 0:
+                self.ctr[h] -= 1
+                self.hand = (h + 1) % self.cap
+            else:
+                del self.where[self.keys[h]]
+                self.keys[h], self.ctr[h] = e, 1
+                self.where[e] = h
+                self.hand = (h + 1) % self.cap
+                return True
+
+
 class Oracle(se.Belady):
     """Base for oracles: Belady's next-use bookkeeping + decayed counts for the fallback."""
 
@@ -255,6 +295,8 @@ def build(name, cap, events, layer):
         return pol, True, True
     if name.startswith("persist"):
         return Persist(cap, int(name[7:])), True, True
+    if name == "clox-k4+lptok":   # engine default CLOCK-LRU-K + PGRN_LPTOK=1 (implies lp)
+        return CloxLptok(cap, 4), True, True
     if name == "lptok":   # = la0: lookahead-protect scoped to the token (kept through its demand)
         return LookaheadT(cap, 0, 8), True, True
     if name.startswith("la"):
