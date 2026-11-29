@@ -3,6 +3,7 @@
 # next-token distribution against EXACT routing, on a fixed corpus (llama-perplexity).
 # usage: run_kld.sh base CACHE_GB              -> writes results/kld_base_c<CACHE>.bin
 #        run_kld.sh LABEL CACHE_GB ENV=VAL...  -> compares against that base
+# BASE_TAG=<tag> (e.g. groot) -> results/kld_base_<tag>_c...bin, so models never share a base
 set -euo pipefail
 LABEL=$1; CACHE=$2; shift 2
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -12,7 +13,7 @@ PGRN=${PGRN:-"$HOME/Modelle/qwen3.6-35b-a3b-q4/Qwen3.6-35B-A3B-UD-Q4_K_XL.pgrn"}
 CHUNKS=${CHUNKS:-12}
 UB=${UB:-512}   # UB=1 = decode regime (token by token: lookahead + PSR active)
 OUT="$HERE/results"; mkdir -p "$OUT"
-BASE="$OUT/kld_base_c${CACHE}_ub${UB}_n${CHUNKS}.bin"
+BASE="$OUT/kld_base${BASE_TAG:+_$BASE_TAG}_c${CACHE}_ub${UB}_n${CHUNKS}.bin"   # BASE_TAG separates models
 COMMON=(-m "$GGUF" --pgrn "$PGRN" --pgrn-cache-gb "$CACHE" --pgrn-io-threads 8 --pgrn-compact-slots
         -f "$HERE/kld_corpus.txt" -c 512 -b 512 -ub "$UB" --chunks "$CHUNKS")
 LOG="$OUT/$(date +%Y%m%d-%H%M%S)-kld-$LABEL-c$CACHE-ub$UB.log"

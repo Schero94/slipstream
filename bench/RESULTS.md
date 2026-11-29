@@ -5316,3 +5316,55 @@ Binary built 23:11:45, newer than every source.
   was on PATH, only a shell-function wrapper).
 - Artifacts (release-0.6.1/, SHA256SUMS.txt): Slipstream_0.6.1_aarch64.dmg 72,375,822 B 4fd33bda3994… · zip 70,821,898 B
   99b09c0efaec… · slipstream-node_0.6.1_macos_aarch64.tar.gz 7,220,488 B a22cf9b9c85f….
+
+## Turbo lookahead-resident experts (Colibrì review #8) — already shipped as the PSR mark; re-verified on pin 8e23278 — KEEP, no engine change — 2026-11-29
+
+- Hypothesis (docs/COLIBRI_REVIEW_2026-11-27.md #8, Colibrì `QWEN36_FAST_GUESSED`): if Turbo's resident mask also
+  counts the experts the lookahead just requested for the next layer, steering prefers experts that arrive in time
+  → fewer demand misses, +5–10 % decode at KLD ≤ 0.025 / top-1 ≥ 92 %.
+- Finding before any code: this is exactly the "PSR mark" (`llama_model::pgrn_steer_mark`, called at layer L's top-k
+  sync with layer L+1's lookahead prediction, before L+1 runs; default-on with PGRN_STEER since 2026-11-25,
+  `PGRN_STEER_LA=0` opts out). The mask stays deterministic: ubatch-start snapshot (`pgrn_steer_refresh` joins the
+  prefetch first) plus marks that depend only on the prediction, never on I/O timing. So no new flag was added; the
+  A/B is the existing switch on the current binary (llama-server 2026-11-28 23:31, llama-perplexity rebuilt
+  2026-11-29 00:47; engine_sync --verify PASS).
+- Method: `bench/fetchwall/turbo_la.sh` in scripts/heavy.sh. Speed = run_arm_server.sh (app regime: compact slots,
+  io 8, lookahead m=0, NO MTP, code prompt, 160 tokens, greedy), PGRN_EVICT=decay where the app sets it (cache <
+  0.45 × PGRN), F_NOCACHE (harness default), every arm cold (pagecache/evict.py: fdrop → 0.0 % resident), 25 s
+  cooldown, interleaved la0,la1,la0,la1. Groot's PGRN is 9.35 GiB, so 10 GiB would hold every expert (not streamed;
+  the app would even use MTP) → its upper point is 6 GiB. Quality = run_kld.sh UB=1 CHUNKS=4 (decode regime, 4 GiB)
+  vs exact routing; run_kld.sh got `BASE_TAG` so models never share a base file.
+- Bases: fresh Qwen3.6 base on this binary is **byte-identical** (cmp) to the 2026-11-26 `kld_base_c4_ub1_n4.bin`;
+  new Groot base `kld_base_groot_c4_ub1_n4.bin`.
+
+  Decode tok/s (2 reps each, swap Δ 0 MB in all 16 runs):
+
+  | model | cache | Turbo without mark (STEER_LA=0) | Turbo as shipped (mark on) | Δ |
+  |---|---|---|---|---|
+  | Qwen3.6-35B-A3B | 4 GiB (decay) | 15.00 / 15.11 (15.06) | 15.86 / 15.72 (15.79) | **+4.9 %** (2/2 pairs) |
+  | Qwen3.6-35B-A3B | 10 GiB | 21.57 / 21.98 (21.78) | 21.77 / 21.85 (21.81) | +0.2 % (noise) |
+  | Groot-19B-A3B | 4 GiB (decay) | 19.43 / 19.31 (19.37) | 20.40 / 19.80 (20.10) | **+3.8 %** (2/2) |
+  | Groot-19B-A3B | 6 GiB | 25.47 / 25.75 (25.61) | 26.37 / 26.22 (26.30) | **+2.7 %** (2/2) |
+
+  Output hashes identical across reps within every arm (Qwen 4: 8c373705af5e / 8107ea040168; Qwen 10: b2d143a5e01c /
+  **38b5b06864f1 = the exact-routing hash**; Groot 4: 2d1fdf4db984 / 9864551c06fc; Groot 6: dc5c2b2ed403 / 94bbbc877293).
+
+  Decode quality (ub 1, 4 GiB, vs exact routing):
+
+  | model | arm | mean KLD | same top-1 | PPL ratio |
+  |---|---|---|---|---|
+  | Qwen3.6 | Turbo without mark, decay | 0.0665 ± 0.0032 | 87.6 % | 1.037 ± 0.014 |
+  | Qwen3.6 | **Turbo (mark), decay** | **0.0198 ± 0.0013** | **93.7 %** | 0.993 ± 0.007 |
+  | Qwen3.6 | Turbo (mark), decay — repeat | 0.0198 (identical to all digits) | 93.7 % | 0.993 |
+  | Qwen3.6 | Turbo (mark), no decay (continuity) | 0.0199 ± 0.0011 | 92.5 % | 0.998 ± 0.007 |
+  | Groot | Turbo without mark, decay | 0.0356 ± 0.0019 | 89.1 % | 1.036 ± 0.010 |
+  | Groot | **Turbo (mark), decay** | **0.0167 ± 0.0013** | **92.6 %** | 1.009 ± 0.006 |
+
+- Reading: counting the lookahead's in-flight experts as resident is worth +3–5 % decode at 4 GiB (and +2.7 % for
+  Groot at 6 GiB), neutral at Qwen 10 GiB — below Colibrì's +6–11 % (their cache is far smaller), and it more than
+  halves the quality cost (KLD 0.067 → 0.020 Qwen, 0.036 → 0.017 Groot). Gate (KLD ≤ 0.025, top-1 ≥ 92 %) holds for
+  both models only WITH the mark; Turbo without it fails on both. The no-decay Qwen row reproduces the recorded
+  0.0199 / 92.5 % exactly; with the app's decay eviction top-1 is 93.7 %. Deterministic (KLD repeat and all output
+  hashes identical run-to-run).
+- Verdict: **KEEP as shipped** (mark default-on with Turbo). No engine code changed. Groot's Turbo quality is now
+  measured (0.017 / 92.6 %) for the UI text.
