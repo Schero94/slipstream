@@ -44,6 +44,9 @@ pgr_tier_class pgr_tier_publish(
 /* Protect slots referenced by the current graph from eviction. */
 int  pgr_tier_pin(pgr_tier * tier, int slot);
 void pgr_tier_unpin_all(pgr_tier * tier);
+/* PGRN_LPTOK: keys of the layer's latest lookahead kick (evicted last until the end of the
+ * token the kick precedes; no-op without lptok or with a HOT tier). */
+void pgr_tier_la_mark(pgr_tier * tier, const long * keys, int n);
 
 /* Advance policy time without allocating history. */
 void pgr_tier_tick(pgr_tier * tier, uint64_t epochs);

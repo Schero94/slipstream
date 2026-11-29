@@ -378,6 +378,11 @@ pgr_runtime *pgr_runtime_new(
             pgr_runtime_free(runtime);
             return nullptr;
         }
+        if (index == 0 && params->hot_percent > 0 && pgr_evict_lptok()) {
+            fprintf(stderr, "[peregrine] WARN: PGRN_LPTOK is inert with --pgrn-hot-percent %u "
+                    "(the HOT/WARM tier picks victims itself); only lookahead-protect applies\n",
+                    (unsigned) params->hot_percent);
+        }
         if (index == 0 && params->hot_percent > 0 && pgr_evict_is_decay()) {
             fprintf(stderr, "[peregrine] WARN: PGRN_EVICT=decay is inert with --pgrn-hot-percent %u "
                     "(the HOT/WARM tier picks victims itself); only lookahead-protect applies\n",
@@ -784,7 +789,13 @@ void pgr_runtime_prefetch_kick_list(pgr_runtime * runtime, uint16_t layer,
     if (pgr_trace_on()) for (int i = 0; i < n; ++i) pgr_trace_emit('L', layer, experts[i], -1, 0);
     std::vector<uint16_t> cold;
     cold.reserve((size_t) n);
-    const bool protect = pgr_evict_protect() != 0;   /* PGRN_EVICT (default off) */
+    const bool protect = pgr_evict_protect() != 0;   /* PGRN_EVICT / PGRN_LPTOK (default off) */
+    if (pgr_evict_lptok()) {   /* the whole predicted list, cold ones included (as replayed) */
+        long keys[256];
+        const int nk = n < 256 ? n : 256;
+        for (int i = 0; i < nk; ++i) keys[i] = static_cast<long>((static_cast<unsigned long>(layer) << 16) | experts[i]);
+        pgr_stream_la_mark(runtime->streams[index], keys, nk);
+    }
     for (int i = 0; i < n; ++i) {
         const long key = static_cast<long>((static_cast<unsigned long>(layer) << 16) | experts[i]);
         if (!pgr_stream_is_resident(runtime->streams[index], key)) cold.push_back(experts[i]);

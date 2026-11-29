@@ -14,6 +14,13 @@ extern "C" void pgr_clox_free(pgr_clox * cache);
 extern "C" int pgr_clox_lookup(pgr_clox * cache, long key, int * slot);
 extern "C" int pgr_clox_insert(pgr_clox * cache, long key, int * slot);
 extern "C" int pgr_evict_parse(const char * value, int * mode, double * half);
+extern "C" int pgr_lptok_parse(const char * value, int * on);
+extern "C" int pgr_clox_peek(const pgr_clox * cache, long key, int * slot);
+extern "C" int pgr_clox_pin(pgr_clox * cache, int slot);
+extern "C" void pgr_clox_unpin_all(pgr_clox * cache);
+extern "C" void pgr_clox_la_mark(pgr_clox * cache, const long * keys, int n);
+extern "C" int pgr_evict_lptok(void);
+extern "C" int pgr_evict_protect(void);
 
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL: %s (line %d)\n", #c, __LINE__); return 1; } } while (0)
 
@@ -79,6 +86,57 @@ static int check_evict_parse() {
     CHECK(pgr_evict_parse("lpx", &mode, &half) == -1 && mode == 0);
     CHECK(pgr_evict_parse("decayed", &mode, &half) == -1 && mode == 0);
     CHECK(pgr_evict_parse("lru", &mode, &half) == -1 && mode == 0);
+    return 0;
+}
+
+static int check_lptok() {
+    int on = -1;
+    CHECK(pgr_lptok_parse(nullptr, &on) == 0 && on == 0);
+    CHECK(pgr_lptok_parse("", &on) == 0 && on == 0);
+    CHECK(pgr_lptok_parse("0", &on) == 0 && on == 0);
+    CHECK(pgr_lptok_parse("Off", &on) == 0 && on == 0);
+    CHECK(pgr_lptok_parse("1", &on) == 0 && on == 1);
+    CHECK(pgr_lptok_parse("ON", &on) == 0 && on == 1);
+    CHECK(pgr_lptok_parse("2", &on) == -1 && on == 0);
+    CHECK(pgr_lptok_parse("1x", &on) == -1 && on == 0);
+    // main() sets PGRN_LPTOK=1 before the first cache is created
+    CHECK(pgr_evict_lptok() == 1 && pgr_evict_protect() == 1);
+    int slot = -1;
+    // 1) the kick's experts are evicted last within the token they precede
+    pgr_clox * c = pgr_clox_new(4, 4);
+    CHECK(c != nullptr);
+    for (long k = 1; k <= 4; ++k) { CHECK(!pgr_clox_lookup(c, k, &slot)); CHECK(pgr_clox_insert(c, k, &slot)); }
+    const long kick[] = { 1, 2, 3 };
+    pgr_clox_la_mark(c, kick, 3);
+    pgr_clox_unpin_all(c);                       // batch begin after the kick releases nothing protected
+    CHECK(!pgr_clox_lookup(c, 9, &slot));
+    CHECK(pgr_clox_insert(c, 9, &slot));
+    CHECK(pgr_clox_peek(c, 1, &slot) && pgr_clox_peek(c, 2, &slot) && pgr_clox_peek(c, 3, &slot));
+    CHECK(!pgr_clox_peek(c, 4, &slot));          // the only unprotected slot was the victim
+    // 2) never a hard pin: with every unpinned slot protected a miss still finds a victim
+    CHECK(pgr_clox_peek(c, 9, &slot) && pgr_clox_pin(c, slot));
+    CHECK(!pgr_clox_lookup(c, 10, &slot));
+    CHECK(pgr_clox_insert(c, 10, &slot));
+    // 3) all slots pinned: still refuses (unchanged), protection never adds a failure
+    for (int i = 0; i < 4; ++i) pgr_clox_pin(c, i);
+    CHECK(!pgr_clox_lookup(c, 11, &slot));
+    CHECK(!pgr_clox_insert(c, 11, &slot));
+    pgr_clox_free(c);
+    // 4) protection ends with the token: the next token's misses may take the old kick's experts
+    c = pgr_clox_new(2, 1);
+    CHECK(c != nullptr);
+    CHECK(!pgr_clox_lookup(c, 1, &slot) && pgr_clox_insert(c, 1, &slot));
+    CHECK(!pgr_clox_lookup(c, 2, &slot) && pgr_clox_insert(c, 2, &slot));
+    const long k1[] = { 1 };
+    pgr_clox_la_mark(c, k1, 1);
+    pgr_clox_unpin_all(c);
+    CHECK(!pgr_clox_lookup(c, 3, &slot) && pgr_clox_insert(c, 3, &slot));   // token t: 2 evicted, not 1
+    CHECK(pgr_clox_peek(c, 1, &slot) && !pgr_clox_peek(c, 2, &slot));
+    pgr_clox_unpin_all(c);
+    CHECK(!pgr_clox_lookup(c, 4, &slot) && pgr_clox_insert(c, 4, &slot));   // token t+1, no new kick
+    CHECK(!pgr_clox_lookup(c, 5, &slot) && pgr_clox_insert(c, 5, &slot));
+    CHECK(!pgr_clox_peek(c, 1, &slot));          // 1 lost its protection and was evicted
+    pgr_clox_free(c);
     return 0;
 }
 
@@ -155,6 +213,8 @@ static int replay_main(int argc, char ** argv) {
 int main(int argc, char ** argv) {
     if (argc > 1) return replay_main(argc, argv);
     if (check_evict_parse() != 0) return 1;
+    setenv("PGRN_LPTOK", "1", 1);   // read once, at the first cache creation below
+    if (check_lptok() != 0) return 1;
     CHECK(pgr_tier_new(nullptr) == nullptr);
     auto bad = params(2);
     bad.hot_capacity = 9;

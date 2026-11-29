@@ -451,6 +451,10 @@ int pgr_stream_pin_resident(pgr_stream *s, long key) {
     return pgr_tier_pin(s->policy, slot);
 }
 
+void pgr_stream_la_mark(pgr_stream *s, const long *keys, int n) {
+    if (s && s->policy) pgr_tier_la_mark(s->policy, keys, n);
+}
+
 int pgr_stream_is_resident(const pgr_stream *s, long key) {
     if (!s || !s->policy) return 0;
     int slot = -1;

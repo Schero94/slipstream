@@ -12,6 +12,7 @@ extern int        pgr_clox_peek(const pgr_clox * cache, long key, int * slot);
 extern int        pgr_clox_insert(pgr_clox * cache, long key, int * slot);
 extern int        pgr_clox_pin(pgr_clox * cache, int slot);
 extern void       pgr_clox_unpin_all(pgr_clox * cache);
+extern void       pgr_clox_la_mark(pgr_clox * cache, const long * keys, int n);
 
 struct pgr_tier {
     int capacity;
@@ -255,6 +256,11 @@ void pgr_tier_unpin_all(pgr_tier * tier) {
     if (!tier) return;
     if (tier->compatibility) pgr_clox_unpin_all(tier->compatibility);
     else memset(tier->pinned, 0, (size_t) tier->capacity);
+}
+
+void pgr_tier_la_mark(pgr_tier * tier, const long * keys, int n) {
+    /* PGRN_LPTOK: only the HOT-less (CLOCK-LRU-K / decay) cache steers by it */
+    if (tier && tier->compatibility) pgr_clox_la_mark(tier->compatibility, keys, n);
 }
 
 void pgr_tier_tick(pgr_tier * tier, uint64_t epochs) {

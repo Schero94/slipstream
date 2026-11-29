@@ -27,12 +27,22 @@
  *                recently used; implies lookahead-protect. Only the HOT-less cache
  *                (--pgrn-hot-percent 0, the default) uses this file's victim choice;
  *                with a HOT tier decay is inert (the runtime warns).
- * Lossless: only the choice of victim changes, never which experts are computed. */
+ * Lossless: only the choice of victim changes, never which experts are computed.
+ *
+ * PGRN_LPTOK=1 (opt-in, combines with every PGRN_EVICT mode): lookahead protection scoped to
+ * the token. The lp pins of a kick are released by the layer's next batch begin, which runs
+ * after the kick; without MTP every expert is then resolved one by one, so an early demand
+ * miss could evict a just-prefetched expert the same token needs a few accesses later. With
+ * lptok the experts of the layer's latest kick stay *protected* (evicted last, never pinned)
+ * from the kick until the end of the token it precedes: the victim is the policy's choice
+ * among unprotected unpinned slots, and only when every unpinned slot is protected among all
+ * unpinned slots, so a miss always finds a victim whenever one exists today. Implies lp. */
 enum { PGR_EVICT_CLOX = 0, PGR_EVICT_LP = 1, PGR_EVICT_DECAY = 2 };
 #define PGR_DECAY_IDS 1024   /* expert ids tracked for decayed history (>= n_expert) */
 #define PGR_DECAY_HALF_DEFAULT 16.0
 #define PGR_DECAY_HALF_MIN 1e-3  /* below this exp() underflows every count to 0 at once */
 static int    pgr_evict_mode_v = PGR_EVICT_CLOX;
+static int    pgr_lptok_v = 0;
 static double pgr_evict_lambda = 0.0;
 static pthread_once_t pgr_evict_once = PTHREAD_ONCE_INIT;
 
@@ -60,7 +70,24 @@ int pgr_evict_parse(const char *e, int *mode, double *half) {
     return -1;
 }
 
+/* PGRN_LPTOK: unset/"" / 0 / off / false / no -> 0; 1 / on / true / yes -> 1 (case-insensitive,
+ * exact). Returns 0 when accepted, -1 for an unknown value (-> off). */
+int pgr_lptok_parse(const char *e, int *on);
+int pgr_lptok_parse(const char *e, int *on) {
+    *on = 0;
+    if (!e || !e[0] || strcmp(e, "0") == 0 || strcasecmp(e, "off") == 0 || strcasecmp(e, "false") == 0 ||
+            strcasecmp(e, "no") == 0) return 0;
+    if (strcmp(e, "1") == 0 || strcasecmp(e, "on") == 0 || strcasecmp(e, "true") == 0 ||
+            strcasecmp(e, "yes") == 0) { *on = 1; return 0; }
+    return -1;
+}
+
 static void pgr_evict_init(void) {
+    const char *lt = getenv("PGRN_LPTOK");
+    if (pgr_lptok_parse(lt, &pgr_lptok_v) < 0) {
+        fprintf(stderr, "[peregrine] WARN: unknown PGRN_LPTOK='%s' (expected 0|1) - lptok off\n", lt);
+    }
+    if (pgr_lptok_v) fprintf(stderr, "[peregrine] PGRN_LPTOK=1: lookahead-predicted experts are evicted last through their token\n");
     const char *e = getenv("PGRN_EVICT");
     int mode = PGR_EVICT_CLOX;
     double half = PGR_DECAY_HALF_DEFAULT;
@@ -88,10 +115,14 @@ typedef struct {
     long    *keys;       /* ring of resident expert keys (layer*100000 + expert) */
     unsigned char *ctr;  /* per-slot counter in [0,k] */
     unsigned char *pin;  /* current graph references; fixed one byte per slot */
-    /* PGRN_EVICT=decay only (NULL otherwise) */
     int       mode;
     uint64_t  epoch;     /* demand ubatches seen (ticks at the first lookup after unpin_all) */
     int       tick;      /* unpin_all happened since the last tick */
+    /* PGRN_LPTOK only (NULL otherwise): per expert id, the kick that predicted it */
+    uint32_t *la_kick;
+    uint32_t  la_epoch;  /* current kick (0 = none yet) */
+    uint64_t  la_pt;     /* demand epoch of the token the current kick precedes */
+    /* PGRN_EVICT=decay only (NULL otherwise) */
     uint64_t *last;      /* per-slot last use epoch (LRU tie break) */
     double   *hval;      /* per-expert decayed demand count ... */
     uint64_t *hepoch;    /* ... and the epoch it was last updated */
@@ -107,11 +138,35 @@ int       pgr_clox_peek(const pgr_clox *c, long key, int *out_slot);
 int       pgr_clox_insert(pgr_clox *c, long key, int *out_slot);
 int       pgr_clox_pin(pgr_clox *c, int slot);
 void      pgr_clox_unpin_all(pgr_clox *c);
+void      pgr_clox_la_mark(pgr_clox *c, const long *keys, int n);
 int       pgr_evict_protect(void);
 int       pgr_evict_is_decay(void);
+int       pgr_evict_lptok(void);
 
-int pgr_evict_protect(void) { return pgr_evict_mode() != PGR_EVICT_CLOX; }
+int pgr_evict_protect(void) { return pgr_evict_mode() != PGR_EVICT_CLOX || pgr_lptok_v; }
 int pgr_evict_is_decay(void) { return pgr_evict_mode() == PGR_EVICT_DECAY; }
+int pgr_evict_lptok(void) { (void) pgr_evict_mode(); return pgr_lptok_v; }
+
+/* lptok: slot i holds an expert of the latest kick and that kick's token has not ended yet. */
+static int pgr_la_protected(const pgr_clox *c, int i) {
+    if (!c->la_kick || c->la_epoch == 0 || c->epoch > c->la_pt) return 0;
+    const long id = c->keys[i] & 0xFFFF;
+    return id < PGR_DECAY_IDS && c->la_kick[id] == c->la_epoch;
+}
+
+/* lptok: a lookahead kick for this layer predicted keys[0..n); replaces the previous kick's set. */
+void pgr_clox_la_mark(pgr_clox *c, const long *keys, int n) {
+    if (!c || !c->la_kick || !keys || n <= 0) return;
+    if (++c->la_epoch == 0) {   /* wrapped: forget all marks */
+        memset(c->la_kick, 0, PGR_DECAY_IDS * sizeof(uint32_t));
+        c->la_epoch = 1;
+    }
+    c->la_pt = c->epoch + 1;    /* the kick runs before the token's batch begin + first lookup */
+    for (int i = 0; i < n; ++i) {
+        const long id = keys[i] & 0xFFFF;
+        if (id < PGR_DECAY_IDS) c->la_kick[id] = c->la_epoch;
+    }
+}
 
 static double pgr_decay_val(const pgr_clox *c, long key) {
     const long id = key & 0xFFFF;
@@ -121,7 +176,6 @@ static double pgr_decay_val(const pgr_clox *c, long key) {
 
 static void pgr_decay_bump(pgr_clox *c, long key) {
     const long id = key & 0xFFFF;
-    if (c->tick) { c->epoch++; c->tick = 0; }
     if (id >= PGR_DECAY_IDS) return;
     c->hval[id] = pgr_decay_val(c, key) + 1.0;
     c->hepoch[id] = c->epoch;
@@ -139,12 +193,16 @@ pgr_clox *pgr_clox_new(int capacity, int k) {
         free(c->keys); free(c->ctr); free(c->pin); free(c); return NULL;
     }
     c->mode = pgr_evict_mode();
+    if (pgr_lptok_v) {
+        c->la_kick = (uint32_t *)calloc(PGR_DECAY_IDS, sizeof(uint32_t));
+        if (!c->la_kick) { free(c->keys); free(c->ctr); free(c->pin); free(c); return NULL; }
+    }
     if (c->mode == PGR_EVICT_DECAY) {
         c->last   = (uint64_t *)calloc(capacity, sizeof(uint64_t));
         c->hval   = (double *)calloc(PGR_DECAY_IDS, sizeof(double));
         c->hepoch = (uint64_t *)calloc(PGR_DECAY_IDS, sizeof(uint64_t));
         if (!c->last || !c->hval || !c->hepoch) {
-            free(c->last); free(c->hval); free(c->hepoch);
+            free(c->last); free(c->hval); free(c->hepoch); free(c->la_kick);
             free(c->keys); free(c->ctr); free(c->pin); free(c); return NULL;
         }
     }
@@ -153,7 +211,7 @@ pgr_clox *pgr_clox_new(int capacity, int k) {
 
 void pgr_clox_free(pgr_clox *c) {
     if (c) {
-        free(c->last); free(c->hval); free(c->hepoch);
+        free(c->last); free(c->hval); free(c->hepoch); free(c->la_kick);
         free(c->keys); free(c->ctr); free(c->pin); free(c);
     }
 }
@@ -179,6 +237,7 @@ int pgr_clox_lookup(pgr_clox *c, long key, int *out_slot) {
     int idx = -1;
     /* lookup is the demand path only (prefetch uses peek), so a miss here is a demand
      * request too: count it in the decayed history before the insert that follows. */
+    if (c->tick) { c->epoch++; c->tick = 0; }
     if (c->mode == PGR_EVICT_DECAY) pgr_decay_bump(c, key);
     if (!pgr_clox_peek(c, key, &idx)) return 0;
     if (c->mode == PGR_EVICT_DECAY) c->last[idx] = c->epoch;
@@ -197,23 +256,31 @@ int pgr_clox_insert(pgr_clox *c, long key, int *out_slot) {
         if (out_slot) *out_slot = slot;
         return 1;
     }
-    int pinned = 0;
-    for (int i = 0; i < c->capacity; ++i) pinned += c->pin[i] != 0;
+    int pinned = 0, avoid = 0;   /* avoid = unpinned but lptok-protected */
+    for (int i = 0; i < c->capacity; ++i) {
+        if (c->pin[i]) pinned++;
+        else if (c->la_kick && pgr_la_protected(c, i)) avoid++;
+    }
     if (pinned == c->capacity) return 0;
+    /* protection only steers the choice while an unprotected unpinned slot exists */
+    const int use_prot = avoid > 0 && pinned + avoid < c->capacity;
     if (c->mode == PGR_EVICT_DECAY) {
-        int victim = -1;
+        int victim = -1, vp = 0;
         double vv = 0.0;
         for (int i = 0; i < c->capacity; ++i) {
             if (c->pin[i]) continue;
+            const int p = use_prot ? pgr_la_protected(c, i) : 0;
             const double v = pgr_decay_val(c, c->keys[i]);
-            if (victim < 0 || v < vv || (v == vv && c->last[i] < c->last[victim])) { victim = i; vv = v; }
+            if (victim < 0 || p < vp || (p == vp && (v < vv || (v == vv && c->last[i] < c->last[victim])))) {
+                victim = i; vv = v; vp = p;
+            }
         }
         c->keys[victim] = key; c->ctr[victim] = 1; c->last[victim] = c->epoch;
         if (out_slot) *out_slot = victim;
         return 1;
     }
     for (;;) {
-        if (c->pin[c->hand]) {
+        if (c->pin[c->hand] || (use_prot && pgr_la_protected(c, c->hand))) {
             c->hand = (c->hand + 1) % c->capacity;
             continue;
         }

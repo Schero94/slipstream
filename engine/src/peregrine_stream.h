@@ -97,8 +97,14 @@ void pgr_stream_batch_begin(pgr_stream *s);
 int pgr_stream_is_resident(const pgr_stream *s, long key);
 /* Pin `key` if resident (no score/clock update) until the next batch begin; 1 if pinned. */
 int pgr_stream_pin_resident(pgr_stream *s, long key);
-/* 1 when PGRN_EVICT asks lookahead kicks to protect their predicted experts. */
+/* 1 when PGRN_EVICT (or PGRN_LPTOK) asks lookahead kicks to protect their predicted experts. */
 int pgr_evict_protect(void);
+/* PGRN_LPTOK: mark the keys of this layer's lookahead kick (see peregrine_cache.c). */
+void pgr_stream_la_mark(pgr_stream *s, const long *keys, int n);
+/* 1 when PGRN_LPTOK=1 (implies pgr_evict_protect). */
+int pgr_evict_lptok(void);
+/* Pure parser behind PGRN_LPTOK (tests): 0 ok, -1 unknown (-> off). */
+int pgr_lptok_parse(const char *value, int *on);
 /* 1 when PGRN_EVICT=decay[:H] (inert with a HOT tier). */
 int pgr_evict_is_decay(void);
 /* Pure parser behind PGRN_EVICT (tests): 0 ok, 1 accepted with correction, -1 unknown. */
